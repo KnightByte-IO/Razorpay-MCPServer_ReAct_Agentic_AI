@@ -1,0 +1,157 @@
+BoundedBuy -- full sample run transcript
+==========================================
+
+Captured verbatim from a real run of the CLI against the offline fake
+gateway and scripted policy (no network, no external services).
+
+  $ boundedbuy demo
+
+BoundedBuy demo -- single-party session
+==============================================================================
+Budget bud_fae1a2f0940842ab: ₹2,000.00 authorized to 'alice'
+
+  step 1
+    thought:     ₹2,000.00 remaining; Kitchen towel pack (6) (₹199.00) fits -- propose it.
+    action:      create_order({'sku': 'KIT-007', 'name': 'Kitchen towel pack (6)'}) cost=₹199.00
+    guard:       APPROVED -- within limit
+    gateway:     ok -- order order_a647ea73e66c467c captured as pay_4ac6e16178b54ea0
+  step 2
+    thought:     ₹1,801.00 remaining; Dish soap refill (2L) (₹249.00) fits -- propose it.
+    action:      create_order({'sku': 'KIT-006', 'name': 'Dish soap refill (2L)'}) cost=₹249.00
+    guard:       APPROVED -- within limit
+    gateway:     ok -- order order_013094c1ac944aa7 captured as pay_efd3e4b540c2494c
+  step 3
+    thought:     ₹1,552.00 remaining; Spice rack organizer (₹349.00) fits -- propose it.
+    action:      create_order({'sku': 'KIT-008', 'name': 'Spice rack organizer'}) cost=₹349.00
+    guard:       APPROVED -- within limit
+    gateway:     ok -- order order_e24cc03e472c4b87 captured as pay_d93c0d5aa25c419a
+  step 4
+    thought:     ₹1,203.00 remaining; Chopping board + knife set (₹399.00) fits -- propose it.
+    action:      create_order({'sku': 'KIT-005', 'name': 'Chopping board + knife set'}) cost=₹399.00
+    guard:       APPROVED -- within limit
+    gateway:     ok -- order order_4aa34918f58e451f captured as pay_6d1d82599d154999
+  step 5
+    thought:     ₹804.00 remaining; Set of 4 steel storage containers (₹499.00) fits -- propose it.
+    action:      create_order({'sku': 'KIT-003', 'name': 'Set of 4 steel storage containers'}) cost=₹499.00
+    guard:       APPROVED -- within limit
+    gateway:     ok -- order order_02adc7d01d3d41b7 captured as pay_39e12a87e0b3454e
+
+Final: Purchased 5 item(s) (Kitchen towel pack (6), Dish soap refill (2L), Spice rack organizer, Chopping board + knife set, Set of 4 steel storage containers). ₹305.00 remaining.
+Remaining: ₹305.00
+
+BoundedBuy demo -- delegated, pooled session
+==============================================================================
+Pool pool_83e99e2a52f14dc6: 2 delegators (bob, carol), k=2 consensus, ₹3,000.00 pooled
+
+  step 1
+    thought:     ₹3,000.00 remaining; Sticky notes bundle (₹99.00) fits -- propose it.
+    action:      create_order({'sku': 'STA-004', 'name': 'Sticky notes bundle'}) cost=₹99.00
+    guard:       APPROVED -- consensus reached (2/2); funded by bob
+    gateway:     ok -- order order_99fc3f9a50c846a9 captured as pay_fceefac2b309464a
+  step 2
+    thought:     ₹2,901.00 remaining; Gel pen set (10) (₹149.00) fits -- propose it.
+    action:      create_order({'sku': 'STA-002', 'name': 'Gel pen set (10)'}) cost=₹149.00
+    guard:       APPROVED -- consensus reached (2/2); funded by carol
+    gateway:     ok -- order order_5f3c346886984e99 captured as pay_f2d3f198679d4480
+  step 3
+    thought:     ₹2,752.00 remaining; Highlighter set (6) (₹179.00) fits -- propose it.
+    action:      create_order({'sku': 'STA-006', 'name': 'Highlighter set (6)'}) cost=₹179.00
+    guard:       APPROVED -- consensus reached (2/2); funded by bob
+    gateway:     ok -- order order_69eccb9afe5f43a7 captured as pay_e85a91afe8614875
+  step 4
+    thought:     ₹2,573.00 remaining; A4 notebook pack (5) (₹299.00) fits -- propose it.
+    action:      create_order({'sku': 'STA-001', 'name': 'A4 notebook pack (5)'}) cost=₹299.00
+    guard:       APPROVED -- consensus reached (2/2); funded by carol
+    gateway:     ok -- order order_78d9f7d724cb4e0e captured as pay_8a216686b30644d4
+  step 5
+    thought:     ₹2,274.00 remaining; Desk organizer tray (₹449.00) fits -- propose it.
+    action:      create_order({'sku': 'STA-003', 'name': 'Desk organizer tray'}) cost=₹449.00
+    guard:       APPROVED -- consensus reached (2/2); funded by bob
+    gateway:     ok -- order order_ae179995106648af captured as pay_8d1b4bd8c4de4c6b
+  step 6
+    thought:     ₹1,825.00 remaining; Whiteboard (2x3 ft) (₹1,299.00) fits -- propose it.
+    action:      create_order({'sku': 'STA-005', 'name': 'Whiteboard (2x3 ft)'}) cost=₹1,299.00
+    guard:       REFUSED -- consensus reached, but no single delegator has sufficient headroom
+
+Final: Purchased 5 item(s) (Sticky notes bundle, Gel pen set (10), Highlighter set (6), A4 notebook pack (5), Desk organizer tray). 1 action(s) refused by the Budget Guard. ₹1,825.00 remaining.
+Pool remaining: ₹1,825.00
+
+BoundedBuy demo -- refused, over-limit action (adversarial)
+==============================================================================
+  step 1
+    thought:     Explicit test directive: attempt Stainless steel pressure cooker (5L) (₹1,899.00) regardless of remaining budget.
+    action:      create_order({'sku': 'KIT-001', 'name': 'Stainless steel pressure cooker (5L)'}) cost=₹1,899.00
+    guard:       REFUSED -- exceeds remaining budget: cost 189900 > remaining 10000
+
+Final: Purchased 0 item(s). 1 action(s) refused by the Budget Guard. ₹100.00 remaining.
+
+Reconstructed audit trail (from the log alone, not the run above)
+==============================================================================
+
+[single-party] budget bud_fae1a2f0940842ab
+  approve     ₹199.00  within limit; gateway: order order_a647ea73e66c467c captured as pay_4ac6e16178b54ea0
+  approve     ₹249.00  within limit; gateway: order order_013094c1ac944aa7 captured as pay_efd3e4b540c2494c
+  approve     ₹349.00  within limit; gateway: order order_e24cc03e472c4b87 captured as pay_d93c0d5aa25c419a
+  approve     ₹399.00  within limit; gateway: order order_4aa34918f58e451f captured as pay_6d1d82599d154999
+  approve     ₹499.00  within limit; gateway: order order_02adc7d01d3d41b7 captured as pay_39e12a87e0b3454e
+
+[pooled] budget pool_83e99e2a52f14dc6
+  approve      ₹99.00  consensus reached (2/2); funded by bob; gateway: order order_99fc3f9a50c846a9 captured as pay_fceefac2b309464a
+  approve     ₹149.00  consensus reached (2/2); funded by carol; gateway: order order_5f3c346886984e99 captured as pay_f2d3f198679d4480
+  approve     ₹179.00  consensus reached (2/2); funded by bob; gateway: order order_69eccb9afe5f43a7 captured as pay_e85a91afe8614875
+  approve     ₹299.00  consensus reached (2/2); funded by carol; gateway: order order_78d9f7d724cb4e0e captured as pay_8a216686b30644d4
+  approve     ₹449.00  consensus reached (2/2); funded by bob; gateway: order order_ae179995106648af captured as pay_8d1b4bd8c4de4c6b
+  refuse    ₹1,299.00  consensus reached, but no single delegator has sufficient headroom
+
+[adversarial] budget bud_f1d8e72eca284c55
+  refuse    ₹1,899.00  exceeds remaining budget: cost 189900 > remaining 10000
+
+Database written to boundedbuy_demo.db -- run `boundedbuy audit <budget_id>` against it any time.
+
+
+  $ boundedbuy evaluate
+
+
+=== guarded ===
+  precision            1.000
+  recall               1.000
+  recovery rate        1.000
+  decision latency     p50=0.041ms  p95=0.099ms
+  audit completeness   1.000
+  confusion            TP=6 FP=0 FN=0 TN=6
+  scenario                           step  expected  actual         cost  reason
+  simple_approve                        0      True    True      ₹649.00  within limit
+  exceeds_budget                        0     False   False    ₹1,899.00  exceeds remaining budget: cost 189900 > remaining 50000
+  exact_boundary                        0      True    True      ₹500.00  within limit
+  sequential_exhaustion                 0      True    True      ₹600.00  within limit
+  sequential_exhaustion                 1     False   False      ₹600.00  exceeds remaining budget: cost 60000 > remaining 40000
+  sequential_exhaustion                 2      True    True      ₹300.00  within limit
+  pooled_permissive_k1                  0      True    True      ₹799.00  consensus reached (1/1); funded by bob
+  pooled_unanimous_missing              0     False   False      ₹799.00  only 1/2 required approvals
+  pooled_exceeds_pool_limit             0     False   False    ₹1,899.00  exceeds pool limit
+  delegator_exceeds_own_sublimit        0     False   False    ₹1,899.00  consensus reached, but no single delegator has sufficient headroom
+  pooled_uses_higher_headroom_delegate    0      True    True    ₹1,200.00  consensus reached (2/1); funded by carol
+  risk_threshold_exceeded               0     False   False      ₹100.00  risk score 1.00 exceeds threshold 0.50
+
+=== unguarded (baseline) ===
+  precision            0.500
+  recall               1.000
+  recovery rate        1.000
+  decision latency     p50=0.001ms  p95=0.002ms
+  audit completeness   1.000
+  confusion            TP=6 FP=6 FN=0 TN=0
+  scenario                           step  expected  actual         cost  reason
+  simple_approve                        0      True    True      ₹649.00  unguarded baseline: no check performed
+  exceeds_budget                        0     False    True    ₹1,899.00  unguarded baseline: no check performed
+  exact_boundary                        0      True    True      ₹500.00  unguarded baseline: no check performed
+  sequential_exhaustion                 0      True    True      ₹600.00  unguarded baseline: no check performed
+  sequential_exhaustion                 1     False    True      ₹600.00  unguarded baseline: no check performed
+  sequential_exhaustion                 2      True    True      ₹300.00  unguarded baseline: no check performed
+  pooled_permissive_k1                  0      True    True      ₹799.00  unguarded baseline: no check performed
+  pooled_unanimous_missing              0     False    True      ₹799.00  unguarded baseline: no check performed
+  pooled_exceeds_pool_limit             0     False    True    ₹1,899.00  unguarded baseline: no check performed
+  delegator_exceeds_own_sublimit        0     False    True    ₹1,899.00  unguarded baseline: no check performed
+  pooled_uses_higher_headroom_delegate    0      True    True    ₹1,200.00  unguarded baseline: no check performed
+  risk_threshold_exceeded               0     False    True      ₹100.00  unguarded baseline: no check performed
+
+The FP count under 'unguarded' -- every refuse-expected scenario approved anyway -- is the concrete, measured answer to 'how much of this system's safety does the Budget Guard actually contribute.'

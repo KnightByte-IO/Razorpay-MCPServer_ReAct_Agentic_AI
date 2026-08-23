@@ -1,0 +1,27 @@
+[project]
+name = "boundedbuy"
+version = "0.1.0"
+description = "A delegated, bounded-spend agentic-commerce agent: an AI purchasing agent that can only ever spend what it was explicitly and auditably authorized to spend."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = []
+
+[project.optional-dependencies]
+# Only needed if you want to run the *real* LLM policy or the *real* Razorpay
+# MCP client. The core system (guard, storage, evaluation harness, fake
+# gateway, scripted policy, full test suite) has zero third-party
+# dependencies and runs anywhere Python 3.10+ runs.
+llm = ["anthropic>=0.40"]
+mcp = ["mcp>=1.0"]
+dev = ["pytest>=7", "rich>=13"]
+
+[project.scripts]
+boundedbuy = "boundedbuy.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
