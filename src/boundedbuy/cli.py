@@ -8,11 +8,22 @@
     boundedbuy audit ID     reconstruct and print the audit trail for a
                            budget_id from a persisted database
     boundedbuy init        create (or reset) the on-disk database
+    boundedbuy serve        run the website (website/) with a real JSON API
+                           behind it -- create a budget and run a session
+                           by clicking in the browser, no CLI needed
+
+`demo` defaults to the offline fake gateway and scripted policy. Pass
+--real-llm and/or --real-gateway to swap in ClaudePolicy (real Claude
+Messages API) and/or RazorpayMCPClient (real Razorpay MCP server) instead
+-- both read credentials from the environment, or from a local .env (see
+.env.example), loaded automatically at startup.
 
 No third-party dependency (argparse and the standard library are all
 this needs); if `rich` happens to be installed it is not required and
 not used, to keep `pip install boundedbuy` (no extras) fully sufficient
-to run every command below.
+to run every command below. --real-llm / --real-gateway pull in the
+`llm` / `mcp` optional dependency groups instead (`pip install
+boundedbuy[llm,mcp]`).
 """
 from __future__ import annotations
 
@@ -30,8 +41,54 @@ from .storage import Storage
 DEFAULT_DB = "boundedbuy_demo.db"
 
 
+def _load_dotenv(path: str = ".env") -> None:
+    """A minimal, stdlib-only '.env' loader.
+
+    Reads KEY=VALUE lines from `path` into os.environ so credentials
+    (ANTHROPIC_API_KEY, RAZORPAY_MCP_TOKEN, ...) can live in a local,
+    gitignored file instead of being exported by hand every session --
+    see .env.example. A real environment variable, if already set,
+    always wins over the file (setdefault, not assignment), which
+    matches how every other dotenv loader behaves.
+
+    Deliberately not a general-purpose parser -- no multiline values, no
+    `${VAR}` expansion, no `export` prefix -- just enough for flat
+    KEY=VALUE / KEY="VALUE" lines, which is all .env.example ever has.
+    Missing file is not an error: .env is optional, and every command
+    that doesn't need real credentials works fine without one.
+    """
+    if not os.path.exists(path):
+        return
+    with open(path, "r", encoding="utf-8") as f:
+        for raw_line in f:
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            key = key.strip()
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            if key:
+                os.environ.setdefault(key, value)
+
+
 def _rule(char: str = "-", width: int = 78) -> None:
     print(char * width)
+
+
+def _make_policy(args: argparse.Namespace):
+    if not getattr(args, "real_llm", False):
+        return ScriptedPolicy()
+    from .llm.anthropic_client import ClaudePolicy
+    return ClaudePolicy()
+
+
+def _make_gateway(args: argparse.Namespace):
+    if not getattr(args, "real_gateway", False):
+        return FakeRazorpayMCP()
+    from .mcp.razorpay_mcp import RazorpayMCPClient
+    return RazorpayMCPClient()
 
 
 def cmd_init(args: argparse.Namespace) -> None:
@@ -45,8 +102,12 @@ def cmd_demo(args: argparse.Namespace) -> None:
     if os.path.exists(args.db) and args.db != ":memory:":
         os.remove(args.db)
     storage = Storage(args.db)
-    gateway = FakeRazorpayMCP()
-    policy = ScriptedPolicy()
+    gateway = _make_gateway(args)
+    policy = _make_policy(args)
+    if getattr(args, "real_llm", False):
+        print("(--real-llm: using ClaudePolicy -- the adversarial session's forced-SKU "
+              "hack is scripted-only, so Claude may refuse or substitute a cheaper item "
+              "instead of being steered onto the exact over-limit SKU)\n")
 
     print("BoundedBuy demo -- single-party session")
     _rule("=")
@@ -125,6 +186,11 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
     evaluate.main()
 
 
+def cmd_serve(args: argparse.Namespace) -> None:
+    from . import webapp
+    webapp.serve(host=args.host, port=args.port, db_path=args.db)
+
+
 def cmd_audit(args: argparse.Namespace) -> None:
     if not os.path.exists(args.db):
         print(f"No database at {args.db}. Run `boundedbuy demo` first.", file=sys.stderr)
@@ -150,6 +216,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_demo = sub.add_parser("demo", help="run single-party, pooled, and adversarial demo sessions")
     p_demo.add_argument("--db", default=DEFAULT_DB)
+    p_demo.add_argument("--real-llm", action="store_true",
+                         help="use ClaudePolicy (real Claude Messages API) instead of the "
+                              "offline scripted policy; requires ANTHROPIC_API_KEY")
+    p_demo.add_argument("--real-gateway", action="store_true",
+                         help="use RazorpayMCPClient (real Razorpay MCP server) instead of "
+                              "the offline fake gateway; requires RAZORPAY_MCP_TOKEN")
     p_demo.set_defaults(func=cmd_demo)
 
     p_eval = sub.add_parser("evaluate", help="run the evaluation harness")
@@ -159,6 +231,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("budget_id")
     p_audit.add_argument("--db", default=DEFAULT_DB)
     p_audit.set_defaults(func=cmd_audit)
+
+    p_serve = sub.add_parser("serve", help="run the website with a real JSON API behind it")
+    p_serve.add_argument("--host", default="127.0.0.1")
+    p_serve.add_argument("--port", type=int, default=8000)
+    p_serve.add_argument("--db", default="boundedbuy_web.db",
+                          help="separate from --db on other commands, so a browser session "
+                               "never shares state with `boundedbuy demo`'s database")
+    p_serve.set_defaults(func=cmd_serve)
 
     return p
 
@@ -176,9 +256,17 @@ def main() -> None:
             sys.stdout.reconfigure(encoding="utf-8")
         except (ValueError, OSError):
             pass
+    _load_dotenv()
     parser = build_parser()
     args = parser.parse_args()
-    args.func(args)
+    try:
+        args.func(args)
+    except RuntimeError as exc:
+        # Missing credential / missing optional dependency, both raised as
+        # RuntimeError by ClaudePolicy and RazorpayMCPClient -- a clear,
+        # well-formed refusal to proceed, not a stack trace (design goal G5).
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
