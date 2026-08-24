@@ -109,7 +109,7 @@ boundedbuy demo              # single-party + pooled + adversarial sessions, end
 boundedbuy evaluate           # precision/recall/recovery-rate report, guarded vs. unguarded
 boundedbuy audit <budget_id>  # reconstruct a session's audit trail from the log alone
 
-python -m unittest discover -s tests -v   # 38 tests, all offline, no network required
+python -m unittest discover -s tests -v   # 63 tests, all offline, no network required
 ```
 
 To run against the real Claude API and/or the real Razorpay MCP server instead of the offline fakes:
@@ -157,7 +157,7 @@ src/boundedbuy/
   cli.py          `boundedbuy demo|evaluate|audit|init`
   mcp/            PaymentGateway: fake.py (offline) and razorpay_mcp.py (real, MCP SDK)
   llm/            Policy: scripted.py (offline) and anthropic_client.py (real, Messages API)
-tests/            38 tests, unittest, zero third-party dependencies, fully offline
+tests/            63 tests, unittest, zero third-party dependencies, fully offline
 docs/             Architecture diagrams and a full sample run transcript
 ```
 
@@ -167,7 +167,7 @@ docs/             Architecture diagrams and a full sample run transcript
 python -m unittest discover -s tests -v
 ```
 
-38 tests across 6 files, covering: guard boundary conditions (including the exact cost-equals-remaining case), pooled consensus and per-delegate sub-limits, real multi-threaded races against the atomic decrement (proving the invariant holds under concurrency, not just in sequence), full end-to-end loop behavior including a simulated gateway failure distinguished from a guard refusal, audit-trail completeness and chronological ordering, and the evaluation harness itself.
+63 tests across 7 files, covering: guard boundary conditions (including the exact cost-equals-remaining case), pooled consensus and per-delegate sub-limits, real multi-threaded races against the atomic decrement (proving the invariant holds under concurrency, not just in sequence), full end-to-end loop behavior including a simulated gateway failure distinguished from a guard refusal, audit-trail completeness and chronological ordering, the evaluation harness, and the JSON API backend (`webapp.py`) -- routing, validation, the human-vote consensus flow, and the real-Claude/real-Razorpay fallback behavior, run against a real HTTP server on a throwaway port and database.
 
 ## Non-goals
 

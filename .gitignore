@@ -6,6 +6,7 @@ build/
 dist/
 .venv/
 venv/
+.claude/
 *.db
 *.db-journal
 *.db-wal

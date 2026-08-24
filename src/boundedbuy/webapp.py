@@ -1,11 +1,20 @@
-"""A small, dependency-free web server: serves the marketing site in
-website/ and exposes a JSON API that wraps the real agent/guard/storage
-code underneath -- the same ScriptedPolicy, FakeRazorpayMCP, BudgetGuard,
-and Storage that `boundedbuy demo` uses on the command line. This file
-only adds an HTTP front end (stdlib http.server, no new dependency) so a
-visitor can create a budget and run a purchasing session by clicking
-buttons in a browser, with no CLI involved -- every decision shown on
-the page is the real Budget Guard's, not a scripted replay.
+"""A small, dependency-free JSON API backend for BoundedBuy: wraps the
+real agent/guard/storage code underneath -- the same BudgetGuard and
+Storage that `boundedbuy demo` uses on the command line -- behind HTTP
+instead of a CLI. There is currently no front end serving from this
+process (that piece was built and then deliberately removed); this file
+is the backend a future one would be built against, or that can be
+driven directly (curl, Postman, a test script) in the meantime.
+
+Two ways to drive a purchase:
+- `/api/run`                    one call, runs a session start-to-finish.
+  Uses HybridGateway (real Razorpay when available) but always
+  ScriptedPolicy -- real ClaudePolicy needs a per-step fallback this
+  single call has no seam for, see _run()'s docstring comment.
+- `/api/propose` + `/api/decide` one proposal/decision per call -- the
+  only path that can use real ClaudePolicy (free-text `goal_text`), and
+  the only one that reports which gateway handled *each* purchase
+  rather than just the last one.
 
 Each request that touches storage opens its own `Storage(db_path)`
 rather than sharing one connection across threads -- the same
@@ -23,11 +32,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+import os
+
+from ._env import load_dotenv
 from .agent import _execute_action, run_session
 from .catalog import CATALOG
 from .guard import BudgetGuard, ProposedAction
 from .llm.base import Action, AgentState, FinalResponse, HistoryStep, Observation
 from .llm.scripted import ScriptedPolicy
+from .mcp.base import GatewayResult, PaymentGateway
 from .mcp.fake import FakeRazorpayMCP
 from .models import Budget, Delegation, VotePolicy, format_inr, rupees
 from .storage import Storage
@@ -51,15 +64,76 @@ def _init_db(path: str) -> None:
     Storage(path).close()  # opens (and if missing, creates) the schema
 
 
+class HybridGateway(PaymentGateway):
+    """The gateway the "Try it live" page actually uses: attempts a real
+    Razorpay test-mode order through RazorpayDockerMCPClient (self-hosted
+    over Docker+stdio -- see mcp/razorpay_mcp.py) and only falls back to
+    the offline FakeRazorpayMCP simulator if that's unavailable or the
+    call itself fails, e.g. Docker isn't running. Which one actually
+    handled a given purchase is never hidden: `self.last_used` is read by
+    the /api/decide handler right after and reported to the browser, so
+    "is this real" is always a true answer, not an assumption.
+    """
+
+    def __init__(self):
+        self.fake = FakeRazorpayMCP()
+        self.real = None
+        self.last_used = "offline"
+        self.last_note = "no RAZORPAY_KEY_ID/RAZORPAY_KEY_SECRET configured"
+        if os.environ.get("RAZORPAY_KEY_ID") and os.environ.get("RAZORPAY_KEY_SECRET"):
+            try:
+                from .mcp.razorpay_mcp import RazorpayDockerMCPClient
+                self.real = RazorpayDockerMCPClient()
+                self.last_note = "not yet called"
+            except Exception as exc:  # noqa: BLE001 -- missing `mcp` package, etc.
+                self.last_note = f"unavailable: {exc}"
+
+    def create_order(self, amount, notes):
+        if self.real is not None:
+            result = self.real.create_order(amount, notes)
+            if result.ok:
+                self.last_used, self.last_note = "razorpay_live_test", "real order via self-hosted razorpay/mcp"
+                return result
+            self.last_used = "offline"
+            self.last_note = f"Razorpay call failed, fell back to the simulator: {result.detail}"
+        else:
+            self.last_used = "offline"
+        return self.fake.create_order(amount, notes)
+
+    def fetch_order(self, platform_ref):
+        return (self.real or self.fake).fetch_order(platform_ref)
+
+    def create_refund(self, platform_ref, amount):
+        return (self.real or self.fake).create_refund(platform_ref, amount)
+
+
+def _summarize_llm_error(exc: Exception) -> str:
+    """Claude API failures surface as urllib.error.HTTPError with a JSON
+    body carrying the real reason (e.g. "Your credit balance is too low
+    to access the Anthropic API") -- pull that out instead of showing a
+    generic 400."""
+    try:
+        import urllib.error
+        if isinstance(exc, urllib.error.HTTPError):
+            body = json.loads(exc.read())
+            return body.get("error", {}).get("message", str(exc))
+    except Exception:  # noqa: BLE001 -- fall through to the generic message below
+        pass
+    return str(exc)
+
+
 def _history_from_attempted(attempted: list) -> list[HistoryStep]:
-    """Rebuild just enough AgentState.history for ScriptedPolicy.decide()
-    to work from a browser's per-step /api/propose calls -- it only ever
-    reads state.attempted_skus() and, on the final step, tallies approved
-    vs. refused for the summary message. `attempted` is the flat list of
-    {sku, name, cost, approved} the frontend accumulates across its own
-    propose/decide loop -- the same "state.history *is* the conversation"
-    statelessness llm/anthropic_client.py's docstring describes for a
-    stateless LLM call, applied here to a stateless HTTP handler."""
+    """Rebuild AgentState.history from a browser's per-step /api/propose
+    calls. ScriptedPolicy.decide() only ever reads state.attempted_skus()
+    and, on the final step, tallies approved vs. refused for the summary
+    message; ClaudePolicy additionally replays thought + guard reason
+    back into the conversation it sends the model (see
+    llm/anthropic_client.py._replay_history), so those are carried
+    through too when present. `attempted` is the flat list the frontend
+    accumulates across its own propose/decide loop -- the same
+    "state.history *is* the conversation" statelessness
+    llm/anthropic_client.py's docstring describes for a stateless LLM
+    call, applied here to a stateless HTTP handler."""
     steps = []
     for item in attempted:
         sku = str(item.get("sku", ""))
@@ -67,9 +141,11 @@ def _history_from_attempted(attempted: list) -> list[HistoryStep]:
         cost = int(item.get("cost", 0))
         approved = bool(item.get("approved", False))
         steps.append(HistoryStep(
-            thought="",
-            action=Action(tool_name="create_order", args={"sku": sku, "name": name}, cost=cost, thought=""),
-            observation=Observation(approved_by_guard=approved, guard_reason=""),
+            thought=str(item.get("thought", "")),
+            action=Action(tool_name="create_order", args={"sku": sku, "name": name}, cost=cost,
+                          thought=str(item.get("thought", ""))),
+            observation=Observation(approved_by_guard=approved, guard_reason=str(item.get("reason", "")),
+                                     gateway_ok=item.get("gateway_ok")),
         ))
     return steps
 
@@ -216,7 +292,14 @@ class Handler(BaseHTTPRequestHandler):
             if storage.get_budget(budget_id) is None:
                 return self._json(404, {"error": "unknown budget"})
             guard = BudgetGuard(storage)
-            gateway = FakeRazorpayMCP()
+            # Real Razorpay when available, same selection HybridGateway
+            # always does -- only the *policy* stays ScriptedPolicy-only
+            # here. ClaudePolicy needs a per-step try/except to fall back
+            # honestly on failure (see _propose), and this single
+            # run_session() call has no seam to put that in without
+            # duplicating agent.py's loop; that's exactly why
+            # /api/propose + /api/decide exist as the real-Claude path.
+            gateway = HybridGateway()
             policy = ScriptedPolicy()
             result = run_session(goal=goal, principal_id=principal_id, budget_id=budget_id,
                                   policy=policy, guard=guard, gateway=gateway, storage=storage,
@@ -236,6 +319,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {
                 "final_message": result.final_message,
                 "steps": steps,
+                # last-step gateway used only -- run_session() doesn't
+                # yield control per step, so a truly per-step gateway
+                # label (like /api/decide's gateway_used) isn't
+                # recoverable here; use /api/propose + /api/decide if
+                # you need to know which gateway handled each purchase.
+                "gateway_used_last": gateway.last_used,
                 "remaining": result.remaining,
                 "remaining_label": format_inr(result.remaining),
             })
@@ -256,11 +345,17 @@ class Handler(BaseHTTPRequestHandler):
             budget_id = str(body["budget_id"])
             category = str(body.get("category") or "kitchen")
             force_sku = body.get("force_sku") or None
+            goal_text = (str(body.get("goal_text") or "").strip()) or None
             attempted = body.get("attempted") or []
         except (KeyError, TypeError, ValueError) as exc:
             return self._json(400, {"error": f"invalid request: {exc}"})
 
-        goal = f"force_sku:{force_sku}" if force_sku else _CATEGORY_GOALS.get(category, _CATEGORY_GOALS["kitchen"])
+        if force_sku:
+            goal = f"force_sku:{force_sku}"
+        elif goal_text:
+            goal = goal_text  # free text -- this is what actually reaches ClaudePolicy below
+        else:
+            goal = _CATEGORY_GOALS.get(category, _CATEGORY_GOALS["kitchen"])
 
         storage = Storage(self.db_path)
         try:
@@ -270,10 +365,33 @@ class Handler(BaseHTTPRequestHandler):
 
             state = AgentState(goal=goal, principal_id="", budget_id=budget_id, remaining=budget.remaining,
                                 history=_history_from_attempted(attempted))
-            decision = ScriptedPolicy().decide(state)
+
+            # Real Claude only gets a shot when the human typed a free-text
+            # goal (ClaudePolicy reasons over arbitrary language; the
+            # canned category dropdown has no use for it) and a key is
+            # configured. Any failure -- no credits, network, bad key --
+            # falls back to the scripted planner rather than a 500, and
+            # says exactly why in policy_note instead of hiding it.
+            policy_used, policy_note, decision = "scripted", None, None
+            if goal_text and not force_sku:
+                if os.environ.get("ANTHROPIC_API_KEY"):
+                    try:
+                        from .llm.anthropic_client import ClaudePolicy
+                        decision = ClaudePolicy().decide(state)
+                        policy_used = "claude"
+                    except Exception as exc:  # noqa: BLE001
+                        policy_note = _summarize_llm_error(exc)
+                        policy_used = "scripted_fallback"
+                else:
+                    policy_note = "ANTHROPIC_API_KEY is not set"
+                    policy_used = "scripted_fallback"
+
+            if decision is None:
+                decision = ScriptedPolicy().decide(state)
 
             if isinstance(decision, FinalResponse):
-                return self._json(200, {"done": True, "message": decision.message})
+                return self._json(200, {"done": True, "message": decision.message,
+                                         "policy_used": policy_used, "policy_note": policy_note})
 
             needs_votes = []
             if budget.owner_type.value == "pool":
@@ -289,6 +407,8 @@ class Handler(BaseHTTPRequestHandler):
                 "action": {"tool_name": decision.tool_name, "args": decision.args,
                             "cost": decision.cost, "cost_label": format_inr(decision.cost)},
                 "needs_votes": needs_votes,
+                "policy_used": policy_used,
+                "policy_note": policy_note,
             })
         finally:
             storage.close()
@@ -316,7 +436,7 @@ class Handler(BaseHTTPRequestHandler):
                 return bool(votes.get(delegation.delegation_id, False))
 
             guard = BudgetGuard(storage, vote_callback=vote_callback)
-            gateway = FakeRazorpayMCP()
+            gateway = HybridGateway()
             action = Action(tool_name=tool_name, args=args, cost=cost, thought=thought)
             obs = _execute_action(action=action, principal_id=principal_id, budget_id=budget_id,
                                    guard=guard, gateway=gateway, storage=storage)
@@ -325,6 +445,10 @@ class Handler(BaseHTTPRequestHandler):
                 "approved": obs.approved_by_guard,
                 "reason": obs.guard_reason,
                 "gateway_ok": obs.gateway_ok,
+                # only meaningful when approved -- a refusal never reaches
+                # the gateway at all, per agent.py's Budget Guard ordering
+                "gateway_used": gateway.last_used if obs.approved_by_guard else None,
+                "gateway_note": gateway.last_note if obs.approved_by_guard else None,
                 "remaining": budget.remaining,
                 "remaining_label": format_inr(budget.remaining),
             })
@@ -385,6 +509,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve(host: str = "127.0.0.1", port: int = DEFAULT_PORT, db_path: str = DEFAULT_DB) -> None:
+    load_dotenv()  # so `python -m boundedbuy.webapp` picks up .env same as `boundedbuy serve`
     _init_db(db_path)
     Handler.db_path = db_path
     httpd = ThreadingHTTPServer((host, port), Handler)

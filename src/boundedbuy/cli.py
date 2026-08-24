@@ -8,9 +8,10 @@
     boundedbuy audit ID     reconstruct and print the audit trail for a
                            budget_id from a persisted database
     boundedbuy init        create (or reset) the on-disk database
-    boundedbuy serve        run the website (website/) with a real JSON API
-                           behind it -- create a budget and run a session
-                           by clicking in the browser, no CLI needed
+    boundedbuy serve        run the JSON API backend (webapp.py) that a
+                           front end can be built against -- create a
+                           budget, propose/decide purchases, and read
+                           the audit trail over HTTP instead of the CLI
 
 `demo` defaults to the offline fake gateway and scripted policy. Pass
 --real-llm and/or --real-gateway to swap in ClaudePolicy (real Claude
@@ -31,6 +32,7 @@ import argparse
 import os
 import sys
 
+from ._env import load_dotenv
 from .agent import run_session
 from .guard import BudgetGuard
 from .llm.scripted import ScriptedPolicy
@@ -39,38 +41,6 @@ from .models import Budget, Delegation, VotePolicy, format_inr, rupees
 from .storage import Storage
 
 DEFAULT_DB = "boundedbuy_demo.db"
-
-
-def _load_dotenv(path: str = ".env") -> None:
-    """A minimal, stdlib-only '.env' loader.
-
-    Reads KEY=VALUE lines from `path` into os.environ so credentials
-    (ANTHROPIC_API_KEY, RAZORPAY_MCP_TOKEN, ...) can live in a local,
-    gitignored file instead of being exported by hand every session --
-    see .env.example. A real environment variable, if already set,
-    always wins over the file (setdefault, not assignment), which
-    matches how every other dotenv loader behaves.
-
-    Deliberately not a general-purpose parser -- no multiline values, no
-    `${VAR}` expansion, no `export` prefix -- just enough for flat
-    KEY=VALUE / KEY="VALUE" lines, which is all .env.example ever has.
-    Missing file is not an error: .env is optional, and every command
-    that doesn't need real credentials works fine without one.
-    """
-    if not os.path.exists(path):
-        return
-    with open(path, "r", encoding="utf-8") as f:
-        for raw_line in f:
-            line = raw_line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, _, value = line.partition("=")
-            key = key.strip()
-            value = value.strip()
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-                value = value[1:-1]
-            if key:
-                os.environ.setdefault(key, value)
 
 
 def _rule(char: str = "-", width: int = 78) -> None:
@@ -256,7 +226,7 @@ def main() -> None:
             sys.stdout.reconfigure(encoding="utf-8")
         except (ValueError, OSError):
             pass
-    _load_dotenv()
+    load_dotenv()
     parser = build_parser()
     args = parser.parse_args()
     try:
