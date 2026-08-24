@@ -13,7 +13,7 @@ dependencies = []
 # gateway, scripted policy, full test suite) has zero third-party
 # dependencies and runs anywhere Python 3.10+ runs.
 llm = ["anthropic>=0.40"]
-mcp = ["mcp>=1.0"]
+mcp = ["mcp>=2.0"]
 dev = ["pytest>=7", "rich>=13"]
 
 [project.scripts]
