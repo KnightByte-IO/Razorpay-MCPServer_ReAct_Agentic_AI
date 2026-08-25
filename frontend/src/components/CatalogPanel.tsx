@@ -1,7 +1,6 @@
-import { useState } from "react";
-import { motion } from "framer-motion";
-import { Sparkles, Send, Loader2, ShoppingBag } from "lucide-react";
-import { Card, CardHeader } from "./ui/Card";
+import { useEffect, useRef, useState } from "react";
+import { Search, Send, Loader2 } from "lucide-react";
+import { Card } from "./ui/Card";
 import { Button } from "./ui/Button";
 import { cn } from "../lib/utils";
 import type { CatalogItem } from "../lib/types";
@@ -10,56 +9,77 @@ import { CATEGORIES } from "../lib/catalog";
 interface Props {
   catalog: CatalogItem[];
   busy: boolean;
-  onIntent: (opts: { category?: string; forceSku?: string; goalText?: string }) => void;
+  loading?: boolean;
+  onFillBasket: (purpose: string, category: string, seedSku?: string) => void;
 }
 
-export function CatalogPanel({ catalog, busy, onIntent }: Props) {
+export function CatalogPanel({ catalog, busy, loading, onFillBasket }: Props) {
   const [intent, setIntent] = useState("");
   const [activeCategory, setActiveCategory] = useState<string>("kitchen");
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        inputRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, []);
 
   const submitIntent = () => {
     if (!intent.trim() || busy) return;
-    onIntent({ goalText: intent.trim() });
+    onFillBasket(intent.trim(), activeCategory);
     setIntent("");
   };
 
-  return (
-    <Card className="flex h-full flex-col overflow-hidden">
-      <CardHeader
-        title="Storefront"
-        subtitle="Let the agent shop within budget, or point it at one item directly"
-      />
+  const visible = catalog.filter((i) => i.category === activeCategory);
+  const rows = visible.length > 0 ? visible : catalog;
 
-      <div className="border-b border-vault-border px-5 py-4">
-        <label className="mb-2 block text-[11px] font-medium uppercase tracking-wider text-white/40">
-          Let Agent Purchase
-        </label>
-        <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/30 px-3 py-2 focus-within:border-sky-500/50">
-          <Sparkles size={16} className="shrink-0 text-sky-400" />
+  return (
+    <Card className="flex h-full min-h-[480px] flex-col overflow-hidden">
+      <div className="border-b border-blue-400/15 px-5 py-4">
+        <div className="flex items-end justify-between gap-4">
+          <div>
+            <h2 className="text-base font-semibold text-blue-50">Shop</h2>
+            <p className="mt-0.5 text-sm text-blue-300/60">Write what you need. The agent fills a basket you can edit, then pays after you approve.</p>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onFillBasket(`Restock ${activeCategory}`, activeCategory)}
+            className="rounded-lg bg-blue-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-400 disabled:opacity-40"
+          >
+            Fill basket
+          </button>
+        </div>
+
+        <div className="mt-4 flex items-center gap-2 rounded-xl border border-blue-400/20 bg-blue-950/50 px-3 py-2.5">
+          <Search size={16} className="shrink-0 text-blue-400" />
           <input
+            ref={inputRef}
             value={intent}
             onChange={(e) => setIntent(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && submitIntent()}
-            placeholder='"Buy office supplies for under ₹1,500"'
-            className="flex-1 bg-transparent text-sm text-white placeholder:text-white/25 focus:outline-none"
+            placeholder="Describe the purpose, e.g. restock kitchen for a week"
+            className="flex-1 bg-transparent text-sm text-blue-50 placeholder:text-blue-400/40 focus:outline-none"
           />
-          <Button variant="primary" className="px-3 py-1.5" disabled={busy || !intent.trim()} onClick={submitIntent}>
+          <Button variant="primary" className="h-8 px-3 py-1 text-xs" disabled={busy || !intent.trim()} onClick={submitIntent}>
             {busy ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
           </Button>
         </div>
 
-        <div className="mt-3 flex flex-wrap gap-1.5">
+        <div className="mt-3 flex gap-1">
           {CATEGORIES.map((c) => (
             <button
               key={c}
-              onClick={() => {
-                setActiveCategory(c);
-                onIntent({ category: c });
-              }}
-              disabled={busy}
+              type="button"
+              onClick={() => setActiveCategory(c)}
               className={cn(
-                "rounded-full border px-3 py-1 text-xs capitalize transition-colors",
-                activeCategory === c ? "border-sky-500/50 bg-sky-500/10 text-sky-300" : "border-white/10 text-white/50 hover:border-white/25",
+                "rounded-full px-3 py-1 text-xs capitalize",
+                activeCategory === c ? "bg-blue-500 text-white" : "text-blue-300/70 hover:text-blue-100",
               )}
             >
               {c}
@@ -68,30 +88,34 @@ export function CatalogPanel({ catalog, busy, onIntent }: Props) {
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-5 py-4">
-        <div className="grid grid-cols-2 gap-3">
-          {catalog.map((item, i) => (
-            <motion.button
-              key={item.sku}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.02 }}
-              whileHover={{ y: -2 }}
-              disabled={busy}
-              onClick={() => onIntent({ forceSku: item.sku })}
-              className="group flex flex-col items-start rounded-xl border border-white/10 bg-white/[0.02] p-3 text-left transition-colors hover:border-sky-500/40 hover:bg-sky-500/[0.04] disabled:opacity-40"
-            >
-              <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-lg bg-white/5 text-white/40 group-hover:text-sky-300">
-                <ShoppingBag size={16} />
-              </div>
-              <p className="text-xs font-medium leading-snug text-white/85">{item.name}</p>
-              <div className="mt-2 flex w-full items-center justify-between">
-                <span className="font-mono text-[10px] text-white/25">{item.sku}</span>
-                <span className="font-mono text-sm font-semibold text-white">{item.price_label}</span>
-              </div>
-            </motion.button>
-          ))}
-        </div>
+      <div className="min-h-[240px] flex-1 overflow-y-auto px-5 py-4">
+        {loading || catalog.length === 0 ? (
+          <p className="py-12 text-center text-sm text-blue-300/60">Loading products…</p>
+        ) : rows.length === 0 ? (
+          <p className="py-12 text-center text-sm text-blue-300/60">No products in this category yet.</p>
+        ) : (
+          <ul className="divide-y divide-blue-500/15">
+            {rows.map((item) => (
+              <li key={item.sku}>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onFillBasket(`Buy ${item.name}`, item.category, item.sku)}
+                  className="flex w-full items-center justify-between gap-4 py-3.5 text-left hover:bg-blue-500/10 disabled:opacity-40"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-blue-50">{item.name}</p>
+                    <p className="mt-0.5 text-xs capitalize text-blue-300/60">
+                      {item.category}
+                      {item.complements?.length ? " · often bought with a complement" : ""}
+                    </p>
+                  </div>
+                  <span className="shrink-0 text-sm tabular-nums text-blue-100">{item.price_label}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </Card>
   );

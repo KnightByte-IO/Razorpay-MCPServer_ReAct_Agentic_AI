@@ -16,6 +16,11 @@ export interface CatalogItem {
   category: string;
   price: Paise;
   price_label: string;
+  currency?: string;
+  merchant_id?: string;
+  merchant_name?: string;
+  complements?: string[];
+  agent_blurb?: string;
 }
 
 export type VotePolicy = "always" | "prompt";
@@ -29,6 +34,7 @@ export interface Delegator {
   headroom_label: string;
   sub_limit_label: string;
   vote_policy: VotePolicy;
+  vote_token?: string;
 }
 
 export interface Budget {
@@ -40,6 +46,7 @@ export interface Budget {
   remaining_label: string;
   consensus_k: number | null;
   principal?: string;
+  spend_token?: string;
   delegators?: Delegator[];
 }
 
@@ -58,6 +65,7 @@ export interface NeedsVote {
 export interface ProposeResponse {
   done: boolean;
   message?: string; // present when done === true
+  proposal_id?: string;
   thought?: string;
   action?: ProposedActionShape;
   needs_votes?: NeedsVote[];
@@ -67,22 +75,58 @@ export interface ProposeResponse {
 
 export interface DecideRequest {
   budget_id: string;
+  spend_token?: string;
+  proposal_id: string;
   principal_id: string;
-  thought: string;
-  tool_name: string;
-  args: Record<string, unknown>;
-  cost: Paise;
-  votes: Record<string, boolean>; // delegation_id -> approve?
+  votes: Record<string, { approve: boolean; token: string } | boolean>;
 }
 
 export interface DecideResponse {
   approved: boolean;
   reason: string;
   gateway_ok: boolean | null;
-  gateway_used: "razorpay_live_test" | "offline" | null;
+  gateway_used: "razorpay_live_test" | "razorpay_test" | "offline" | null;
   gateway_note: string | null;
   remaining: Paise;
   remaining_label: string;
+  payment_id?: string | null;
+  payment_required?: boolean;
+  item?: { sku: string; name: string; cost: Paise; cost_label: string };
+}
+
+export interface RazorpayCheckoutPayload {
+  key: string;
+  amount: number;
+  currency: string;
+  name: string;
+  description: string;
+  order_id: string;
+  theme?: { color: string };
+  notes?: Record<string, string>;
+}
+
+export interface PaymentIntent {
+  payment_id: string;
+  status: string;
+  sku: string;
+  name: string;
+  cost: Paise;
+  cost_label: string;
+  budget_id: string;
+  razorpay_order_id?: string | null;
+  razorpay?: RazorpayCheckoutPayload;
+}
+
+export interface PayConfirmResponse {
+  payment_id: string;
+  ok: boolean;
+  status: string;
+  detail: string;
+  remaining: Paise;
+  remaining_label: string;
+  platform_ref?: string;
+  gateway_used?: "razorpay_test" | "offline";
+  checkout?: RazorpayCheckoutPayload;
 }
 
 export type AuditDecision = "approve" | "refuse";

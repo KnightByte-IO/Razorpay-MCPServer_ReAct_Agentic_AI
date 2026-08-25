@@ -77,12 +77,12 @@ class PooledConsensusTests(unittest.TestCase):
         pool = self._pool(k=1)
         self.storage.add_delegation(Delegation.new(pool.budget_id, "bob", rupees(300), VotePolicy.ALWAYS))
         self.storage.add_delegation(Delegation.new(pool.budget_id, "carol", rupees(1500), VotePolicy.ALWAYS))
-        decision = self.guard.authorize_pool(pool.budget_id, ProposedAction("bob", "x", {}, rupees(1200)))
+        decision = self.guard.authorize_pool(pool.budget_id, ProposedAction("bob", "x", {"sku": "ELC-003"}, rupees(1199)))
         self.assertTrue(decision.approved)
         delegations = self.storage.delegations_for_pool(pool.budget_id)
         carol = next(d for d in delegations if d.principal_id == "carol")
         bob = next(d for d in delegations if d.principal_id == "bob")
-        self.assertEqual(carol.sub_spent, rupees(1200))
+        self.assertEqual(carol.sub_spent, rupees(1199))
         self.assertEqual(bob.sub_spent, 0)
 
     def test_pool_with_no_delegators_is_refused(self):

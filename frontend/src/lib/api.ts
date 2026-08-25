@@ -1,21 +1,16 @@
-import type { Budget, CatalogItem, DecideRequest, DecideResponse, ProposeResponse, AuditEntry, AttemptedStep } from "./types";
+import type { Budget, CatalogItem, DecideRequest, DecideResponse, ProposeResponse, AuditEntry, AttemptedStep, PaymentIntent, PayConfirmResponse } from "./types";
 import { MOCK_CATALOG } from "./catalog";
 import * as mock from "./mockEngine";
+import { openRazorpayCheckout } from "./razorpayCheckout";
 
 /**
  * Single switch between the two modes:
- *  - mock (default): everything runs client-side via mockEngine.ts,
- *    same rules guard.py/storage.py enforce, so the whole app works
- *    with zero backend running -- good for design review / demos.
- *  - live: every call below hits the real `boundedbuy serve` JSON API
- *    1:1 (see src/boundedbuy/webapp.py) through vite.config.ts's /api
- *    proxy in dev, or same-origin in a production build served from
- *    webapp.py's static root.
+ *  - live (default): every call hits `boundedbuy serve` through /api
+ *  - mock: client-side mockEngine (VITE_USE_MOCK=true) — no Razorpay
  *
- * Flip with `VITE_USE_MOCK=false npm run dev`, or just edit the
- * fallback below once you're wiring this up permanently.
+ * Live Razorpay test-mode needs .env keys on the Python server.
  */
-export const USE_MOCK = (import.meta.env.VITE_USE_MOCK ?? "true") !== "false";
+export const USE_MOCK = (import.meta.env.VITE_USE_MOCK ?? "false") === "true";
 
 // Simulated latency so the "agent is thinking" animation in AgentStream
 // has something real to show even against the instant mock engine.
@@ -100,7 +95,7 @@ export const api = {
 
   async propose(
     budgetId: string,
-    opts: { category?: string; forceSku?: string; goalText?: string; attempted: AttemptedStep[] },
+    opts: { category?: string; forceSku?: string; goalText?: string; attempted: AttemptedStep[]; spendToken?: string },
   ): Promise<ProposeResponse> {
     if (USE_MOCK) {
       await wait(THINK_DELAY_MS);
@@ -110,6 +105,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({
         budget_id: budgetId,
+        spend_token: opts.spendToken,
         category: opts.category,
         force_sku: opts.forceSku,
         goal_text: opts.goalText,
@@ -124,5 +120,76 @@ export const api = {
       return mock.decide(req);
     }
     return jsonFetch<DecideResponse>("/api/decide", { method: "POST", body: JSON.stringify(req) });
+  },
+
+  async getPayment(paymentId: string): Promise<PaymentIntent> {
+    if (USE_MOCK) {
+      await wait(200);
+      return mock.getPayment(paymentId);
+    }
+    return jsonFetch<PaymentIntent>(`/api/pay/${paymentId}`);
+  },
+
+  async confirmPay(body: {
+    payment_id: string;
+    spend_token: string;
+    card_number?: string;
+    principal_id: string;
+    razorpay_payment_id?: string;
+    razorpay_order_id?: string;
+    razorpay_signature?: string;
+  }): Promise<PayConfirmResponse> {
+    if (USE_MOCK) {
+      await wait(900);
+      return mock.confirmPay({
+        payment_id: body.payment_id,
+        spend_token: body.spend_token,
+        card_number: body.card_number ?? "4111111111111111",
+        principal_id: body.principal_id,
+      });
+    }
+    return jsonFetch<PayConfirmResponse>("/api/pay/confirm", { method: "POST", body: JSON.stringify(body) });
+  },
+
+  async cancelPay(body: { payment_id: string; spend_token: string; principal_id: string }): Promise<PayConfirmResponse> {
+    if (USE_MOCK) {
+      return mock.confirmPay({
+        payment_id: body.payment_id,
+        spend_token: body.spend_token,
+        card_number: "4000000000000002",
+        principal_id: body.principal_id,
+      });
+    }
+    return jsonFetch<PayConfirmResponse>("/api/pay/cancel", { method: "POST", body: JSON.stringify(body) });
+  },
+
+  async settlePayment(body: {
+    payment_id: string;
+    spend_token: string;
+    principal_id: string;
+    card_number?: string;
+  }): Promise<PayConfirmResponse> {
+    let result = await api.confirmPay(body);
+    if (result.status === "needs_checkout" && result.checkout) {
+      try {
+        const rzp = await openRazorpayCheckout(result.checkout);
+        result = await api.confirmPay({
+          payment_id: body.payment_id,
+          spend_token: body.spend_token,
+          principal_id: body.principal_id,
+          razorpay_payment_id: rzp.razorpay_payment_id,
+          razorpay_order_id: rzp.razorpay_order_id,
+          razorpay_signature: rzp.razorpay_signature,
+        });
+      } catch (err) {
+        await api.cancelPay({
+          payment_id: body.payment_id,
+          spend_token: body.spend_token,
+          principal_id: body.principal_id,
+        }).catch(() => undefined);
+        throw err;
+      }
+    }
+    return result;
   },
 };

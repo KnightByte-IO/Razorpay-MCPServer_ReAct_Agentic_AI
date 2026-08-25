@@ -21,8 +21,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from .models import Delegation, GuardDecision, Money, VotePolicy
+from .models import Delegation, GuardDecision, Money, VotePolicy, now
 from .storage import Storage
+from .catalog import BY_SKU
 
 RiskScorer = Callable[[str, dict, Money], float]
 
@@ -77,6 +78,14 @@ class BudgetGuard:
         budget = self.storage.get_budget(budget_id)
         if budget is None:
             return GuardDecision(approved=False, reason=f"unknown budget {budget_id}")
+        expired = self._expired(budget)
+        if expired is not None:
+            return expired
+        catalog_issue = self._catalog_cost(action)
+        if catalog_issue is not None:
+            return catalog_issue
+        if action.cost <= 0:
+            return GuardDecision(approved=False, reason="cost must be a positive amount")
 
         risk = self.risk_scorer(action.tool_name, action.args, action.cost)
         if action.cost > budget.remaining:
@@ -102,7 +111,7 @@ class BudgetGuard:
                 approved=False,
                 reason="exceeds remaining budget (concurrent request consumed the headroom)",
             )
-        remaining_after = budget.remaining - action.cost
+        remaining_after = self.storage.get_budget(budget_id).remaining
         return GuardDecision(approved=True, reason="within limit", remaining_after=remaining_after)
 
     # ------------------------------------------------------------ pooled --
@@ -110,6 +119,14 @@ class BudgetGuard:
         budget = self.storage.get_budget(budget_id)
         if budget is None:
             return GuardDecision(approved=False, reason=f"unknown pool {budget_id}")
+        expired = self._expired(budget)
+        if expired is not None:
+            return expired
+        catalog_issue = self._catalog_cost(action)
+        if catalog_issue is not None:
+            return catalog_issue
+        if action.cost <= 0:
+            return GuardDecision(approved=False, reason="cost must be a positive amount")
         if budget.consensus_k is None:
             return GuardDecision(approved=False, reason="budget has no consensus threshold configured")
 
@@ -126,17 +143,18 @@ class BudgetGuard:
         if action.cost > budget.remaining:
             return GuardDecision(approved=False, reason="exceeds pool limit")
 
-        approvals = 0
+        approving: list[Delegation] = []
         for d in delegations:
             if d.vote_policy == VotePolicy.ALWAYS:
-                approvals += 1
+                approving.append(d)
             elif d.vote_policy == VotePolicy.PROMPT and self.vote_callback is not None:
                 if self.vote_callback(d, action):
-                    approvals += 1
+                    approving.append(d)
             # VotePolicy.NEVER, or an unresolved PROMPT with no callback,
             # simply doesn't add to approvals -- fail closed by omission.
 
         k = budget.consensus_k
+        approvals = len(approving)
         if approvals < k:
             return GuardDecision(
                 approved=False,
@@ -144,7 +162,7 @@ class BudgetGuard:
                 approvals=approvals, required=k,
             )
 
-        payer = self._select_delegation_with_headroom(delegations, action.cost)
+        payer = self._select_delegation_with_headroom(approving, action.cost)
         if payer is None:
             return GuardDecision(
                 approved=False,
@@ -159,13 +177,34 @@ class BudgetGuard:
                 reason="exceeds pool or delegate limit (concurrent request consumed the headroom)",
                 approvals=approvals, required=k,
             )
-        remaining_after = budget.remaining - action.cost
+        remaining_after = self.storage.get_budget(budget_id).remaining
         return GuardDecision(
             approved=True,
             reason=f"consensus reached ({approvals}/{k}); funded by {payer.principal_id}",
             remaining_after=remaining_after, payer_delegation_id=payer.delegation_id,
             approvals=approvals, required=k,
         )
+
+    @staticmethod
+    def _expired(budget) -> Optional[GuardDecision]:
+        if budget.expires_at is not None and now() >= budget.expires_at:
+            return GuardDecision(approved=False, reason="budget has expired")
+        return None
+
+    @staticmethod
+    def _catalog_cost(action: ProposedAction) -> Optional[GuardDecision]:
+        sku = action.args.get("sku") if isinstance(action.args, dict) else None
+        if not sku:
+            return None
+        item = BY_SKU.get(str(sku))
+        if item is None:
+            return None
+        if action.cost != item.price:
+            return GuardDecision(
+                approved=False,
+                reason=f"catalog price mismatch: {sku} costs {item.price}, proposal was {action.cost}",
+            )
+        return None
 
     @staticmethod
     def _select_delegation_with_headroom(delegations: list[Delegation], cost: Money) -> Optional[Delegation]:

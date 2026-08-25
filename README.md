@@ -1,10 +1,45 @@
 # BoundedBuy
 
+**Track 01 — AI Growth & Agentic Commerce.** A merchant on **Razorpay test-mode** that an **AI buyer can transact with end to end**: agent-readable catalog, conversational checkout, attach-sell, bounded holds, audit trail, and one payment failure that restores remaining instead of leaking spend.
+
 **An AI purchasing agent that can hold real spending authority — but only ever within a limit that was explicitly and auditably granted to it, whether by one person or several acting jointly.**
 
 BoundedBuy is a small, fully working prototype of *bounded, delegated agentic commerce*: an autonomous agent reasons about what to buy, but a non-LLM **Budget Guard** gates every money-moving action before it reaches a payment gateway, and every decision — approved or refused — is written to an append-only **audit trail** sufficient to reconstruct exactly what happened and why, without re-running the agent.
 
 The design mirrors two mechanisms already emerging in production UPI payment infrastructure: consent-based, pre-authorized spending limits, and delegated/shared authorization across multiple parties (a household or team pooling a budget with a k-of-n approval rule).
+
+## Track 01 alignment
+
+| Problem statement | Where it shows up |
+|---|---|
+| Merchant transactable by an AI buyer E2E | Storefront + `/api/catalog` + vault propose/decide + checkout |
+| Razorpay test-mode APIs | REST `POST /v1/orders`, Checkout.js, HMAC verify, `GET /v1/payments/:id`. Keys: `RAZORPAY_KEY_ID` / `SECRET` (`rzp_test_…`). |
+| Agent-readable catalog | SKU, INR paise, `merchant_id`, `complements`, `agent_blurb` |
+| Conversational in-app checkout | Shop intent box → hold → `/pay/:id` |
+| Upsell / cross-sell | Scripted (and mock) planner prefers complements after a hit |
+| Every money action explainable, bounded, gated | [`guard.py`](src/boundedbuy/guard.py) + History drawer |
+| Audit trail | `GET /api/audit/:id` / `boundedbuy audit` |
+| One failure handled gracefully | Test PAN `4000…0002` declines and **releases the hold** |
+
+Frontend surfaces: `/` (pitch), `/merchant` (seller), `/app` (AI buyer), `/pay/:id` (checkout).
+
+## In simple words (for anyone)
+
+Think of BoundedBuy as a **shopping helper with a purse**. You put a fixed amount in the purse. You write what you need in ordinary language. The helper fills a shopping list that fits the remaining money. You add or remove items, then say yes. After you say yes, a **practice payment** is made and you get a message that it is done.
+
+- The helper **cannot spend more** than what is left.
+- If payment fails, the money is **put back**.
+- **Personal** = only you. **Shared** = a family or team purse.
+- This is **not real money**. It is a demo shop.
+
+**How to use the website**
+
+1. Open `/` and read “In simple words”, or go straight to `/app`.
+2. Set how much is in the purse (Wallet settings).
+3. Type what you need → **Fill basket**.
+4. Check the list (minus / plus) → **Approve and pay**.
+5. If Razorpay test keys are in `.env`, the **Razorpay Checkout** window opens (use test card `4111 1111 1111 1111`). If not, the offline practice pay is used.
+6. Wait for “Payment done”. Open **History** for the record.
 
 ```
 $ boundedbuy demo
@@ -47,13 +82,14 @@ Six design goals drive every decision in this codebase:
 
 A buyer (and, optionally, one or more delegators) states an intent to the **Agent Core**, a ReAct-style reasoning loop (Thought → Action → Observation). Every proposed Action is intercepted by the **Budget & Delegation Engine** *before* it can reach a payment gateway — approval or refusal, the outcome is written to the **Audit & Explainability Log**. Only approved actions are forwarded to a **Payment Gateway**, of which this repo ships two interchangeable implementations:
 
-- [`mcp/fake.py`](src/boundedbuy/mcp/fake.py) — a deterministic, in-memory simulator. Zero configuration, zero network calls. This is what `demo` and `evaluate` use, and the only gateway the test suite touches.
-- [`mcp/razorpay_mcp.py`](src/boundedbuy/mcp/razorpay_mcp.py) — a real client against [Razorpay's official MCP server](https://github.com/razorpay/razorpay-mcp-server), using the standard `mcp` Python SDK. Requires a test-mode token (see [`.env.example`](.env.example)).
+- [`mcp/fake.py`](src/boundedbuy/mcp/fake.py) — offline simulator for tests and `demo`.
+- [`mcp/razorpay_rest.py`](src/boundedbuy/mcp/razorpay_rest.py) — Razorpay **test-mode REST**: `POST /v1/orders`, Checkout.js, signature verify, `GET /v1/payments/:id`. Requires `rzp_test_` keys in `.env`.
+- [`mcp/razorpay_mcp.py`](src/boundedbuy/mcp/razorpay_mcp.py) — optional MCP client if you prefer Razorpay’s MCP server.
 
 The agent's reasoning is likewise pluggable:
 
 - [`llm/scripted.py`](src/boundedbuy/llm/scripted.py) — a deterministic greedy planner. Not a canned script: it reads remaining budget and already-attempted items from live state and proposes the next affordable catalog item, same as a real ReAct Thought would. Zero dependencies, fully offline.
-- [`llm/anthropic_client.py`](src/boundedbuy/llm/anthropic_client.py) — a real tool-calling policy against the Claude Messages API (implemented with the standard library's `urllib`, no SDK dependency required). Requires `ANTHROPIC_API_KEY`.
+- [`llm/gemini_client.py`](src/boundedbuy/llm/gemini_client.py) — a real tool-calling policy against the Gemini API (implemented with the standard library's `urllib`, no SDK dependency required). Requires `GEMINI_API_KEY` ([aistudio.google.com/apikey](https://aistudio.google.com/apikey)) — Flash-tier models have a genuinely free tier, no billing setup required.
 
 Swapping either is a one-line change in [`cli.py`](src/boundedbuy/cli.py) — `agent.py` and `guard.py` never know or care which concrete implementation they're holding.
 
@@ -112,14 +148,15 @@ boundedbuy audit <budget_id>  # reconstruct a session's audit trail from the log
 python -m unittest discover -s tests -v   # 63 tests, all offline, no network required
 ```
 
-To run against the real Claude API and/or the real Razorpay MCP server instead of the offline fakes:
+To run against Gemini and/or **Razorpay test-mode REST**:
 
 ```bash
-cp .env.example .env        # fill in ANTHROPIC_API_KEY and/or RAZORPAY_MCP_TOKEN (test mode only)
-pip install -e ".[llm,mcp]"
+cp .env.example .env        # GEMINI_API_KEY and/or RAZORPAY_KEY_ID + RAZORPAY_KEY_SECRET (rzp_test_)
+boundedbuy serve            # API on :8000 — HybridGateway uses REST when keys are set
+boundedbuy demo --real-gateway
 ```
 
-then construct `ClaudePolicy()` / `RazorpayMCPClient()` in place of `ScriptedPolicy()` / `FakeRazorpayMCP()` — see [`cli.py`](src/boundedbuy/cli.py) for exactly where.
+Frontend: `cd frontend && npm run dev` (proxies `/api` to :8000). `VITE_USE_MOCK=true` stays fully offline.
 
 ## Evaluation
 
@@ -155,10 +192,11 @@ src/boundedbuy/
   scenarios.py    The synthetic evaluation scenario suite, with ground-truth labels
   evaluate.py     Precision/recall/recovery-rate/latency/audit-completeness harness
   cli.py          `boundedbuy demo|evaluate|audit|init`
-  mcp/            PaymentGateway: fake.py (offline) and razorpay_mcp.py (real, MCP SDK)
-  llm/            Policy: scripted.py (offline) and anthropic_client.py (real, Messages API)
+  mcp/            PaymentGateway: fake.py, razorpay_rest.py (test-mode REST), razorpay_mcp.py
+  llm/            Policy: scripted.py (offline) and gemini_client.py (real, generateContent API)
 tests/            63 tests, unittest, zero third-party dependencies, fully offline
 docs/             Architecture diagrams and a full sample run transcript
+frontend/         React + Vite dashboard against the JSON API -- see frontend/README.md
 ```
 
 ## Testing
@@ -167,11 +205,11 @@ docs/             Architecture diagrams and a full sample run transcript
 python -m unittest discover -s tests -v
 ```
 
-63 tests across 7 files, covering: guard boundary conditions (including the exact cost-equals-remaining case), pooled consensus and per-delegate sub-limits, real multi-threaded races against the atomic decrement (proving the invariant holds under concurrency, not just in sequence), full end-to-end loop behavior including a simulated gateway failure distinguished from a guard refusal, audit-trail completeness and chronological ordering, the evaluation harness, and the JSON API backend (`webapp.py`) -- routing, validation, the human-vote consensus flow, and the real-Claude/real-Razorpay fallback behavior, run against a real HTTP server on a throwaway port and database.
+63 tests across 7 files, covering: guard boundary conditions (including the exact cost-equals-remaining case), pooled consensus and per-delegate sub-limits, real multi-threaded races against the atomic decrement (proving the invariant holds under concurrency, not just in sequence), full end-to-end loop behavior including a simulated gateway failure distinguished from a guard refusal, audit-trail completeness and chronological ordering, the evaluation harness, and the JSON API backend (`webapp.py`) -- routing, validation, the human-vote consensus flow, and the real-Gemini/real-Razorpay fallback behavior, run against a real HTTP server on a throwaway port and database.
 
 ## Non-goals
 
-No real money moves anywhere in this repository — every payment flow targets test-mode credentials only. This is a prototype of the *authorization and audit architecture*, not a production financial system: no key rotation, no formal threat model, no production web front end. See the accompanying design report for the full reasoning behind these scope boundaries.
+No real money moves anywhere in this repository — every payment flow targets test-mode credentials only. This is a prototype of the *authorization and audit architecture*, not a production financial system: no key rotation, no formal threat model. [`frontend/`](frontend/) is a real dashboard against the JSON API (see below) but has not gone through a security or accessibility review — treat it as a demo UI, not a hardened one. See the accompanying design report for the full reasoning behind these scope boundaries.
 
 ## License
 

@@ -4,7 +4,7 @@
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
+  scrollbar-color: rgba(96, 165, 250, 0.35) transparent;
 }
 
 *::-webkit-scrollbar {
@@ -12,14 +12,47 @@
   height: 8px;
 }
 *::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(59, 130, 246, 0.35);
   border-radius: 999px;
 }
 *::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(96, 165, 250, 0.5);
+}
+
+::selection {
+  background: rgba(59, 130, 246, 0.4);
+  color: #eff6ff;
 }
 
 body {
   font-family: "Inter", system-ui, sans-serif;
-  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  background: #07111f;
+  color: #dbeafe;
+}
+
+/* Crisp monospace numerals with a faint glow, used for every ₹ figure
+   and SKU in the dashboard -- money should read as "live telemetry",
+   not static text. */
+.glow-num {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 18px currentColor;
+}
+
+/* A hairline gradient border for cards that want to look
+   "light-emitting" rather than just outlined -- padding-box/border-box
+   double background trick, no extra wrapper element needed. */
+.gradient-border {
+  position: relative;
+  background:
+    linear-gradient(#0c1a2e, #0c1a2e) padding-box,
+    linear-gradient(135deg, rgba(96, 165, 250, 0.45), rgba(147, 197, 253, 0.12) 40%, rgba(30, 64, 175, 0.4)) border-box;
+  border: 1px solid transparent;
+}
+
+.bg-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 28px 28px;
 }

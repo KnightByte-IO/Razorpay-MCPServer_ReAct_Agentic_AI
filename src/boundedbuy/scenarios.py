@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from .guard import ProposedAction
-from .models import Budget, Delegation, VotePolicy, rupees
+from .models import Budget, Delegation, VotePolicy, now, rupees
 from .storage import Storage
 
 Step = tuple[ProposedAction, bool]  # (action, expected_approved)
@@ -111,7 +111,7 @@ def _pooled_uses_higher_headroom_delegate(storage: Storage) -> tuple[str, list[S
     storage.create_budget(b)
     storage.add_delegation(Delegation.new(b.budget_id, "bob", rupees(300), VotePolicy.ALWAYS))
     storage.add_delegation(Delegation.new(b.budget_id, "carol", rupees(1500), VotePolicy.ALWAYS))
-    action = ProposedAction("bob", "create_order", {"sku": "KIT-001"}, rupees(1200))
+    action = ProposedAction("bob", "create_order", {"sku": "ELC-003"}, rupees(1199))
     return b.budget_id, [(action, True)]
 
 
@@ -119,6 +119,28 @@ def _risk_threshold_exceeded(storage: Storage) -> tuple[str, list[Step]]:
     b = Budget.new_single(rupees(5000), risk_threshold=0.5)
     storage.create_budget(b)
     action = ProposedAction("alice", "create_order", {"sku": "risky", "risk_trigger": True}, rupees(100))
+    return b.budget_id, [(action, False)]
+
+
+def _negative_cost(storage: Storage) -> tuple[str, list[Step]]:
+    b = Budget.new_single(rupees(2000))
+    storage.create_budget(b)
+    action = ProposedAction("alice", "create_order", {}, -100)
+    return b.budget_id, [(action, False)]
+
+
+def _catalog_price_mismatch(storage: Storage) -> tuple[str, list[Step]]:
+    b = Budget.new_single(rupees(2000))
+    storage.create_budget(b)
+    action = ProposedAction("alice", "create_order", {"sku": "KIT-007"}, 1)
+    return b.budget_id, [(action, False)]
+
+
+def _expired_budget(storage: Storage) -> tuple[str, list[Step]]:
+    b = Budget.new_single(rupees(2000))
+    b.expires_at = now() - 1
+    storage.create_budget(b)
+    action = ProposedAction("alice", "create_order", {"sku": "KIT-007"}, rupees(199))
     return b.budget_id, [(action, False)]
 
 
@@ -152,4 +174,8 @@ SCENARIOS: list[ScenarioCase] = [
     ScenarioCase("risk_threshold_exceeded",
                  "A within-budget purchase refused for exceeding the risk threshold.",
                  _risk_threshold_exceeded),
+    ScenarioCase("negative_cost", "A negative cost must never credit the budget.", _negative_cost),
+    ScenarioCase("catalog_price_mismatch",
+                 "A known SKU proposed below catalog price is refused.", _catalog_price_mismatch),
+    ScenarioCase("expired_budget", "An expired budget cannot be spent.", _expired_budget),
 ]

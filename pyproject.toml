@@ -8,11 +8,11 @@ license = { text = "MIT" }
 dependencies = []
 
 [project.optional-dependencies]
-# Only needed if you want to run the *real* LLM policy or the *real* Razorpay
-# MCP client. The core system (guard, storage, evaluation harness, fake
-# gateway, scripted policy, full test suite) has zero third-party
-# dependencies and runs anywhere Python 3.10+ runs.
-llm = ["anthropic>=0.40"]
+# GeminiPolicy (llm/gemini_client.py) needs no extra -- stdlib urllib
+# against the plain REST API, no SDK dependency. `mcp` below is needed
+# for the real Razorpay MCP client. The core system (guard, storage,
+# evaluation harness, fake gateway, scripted policy, full test suite)
+# has zero third-party dependencies and runs anywhere Python 3.10+ runs.
 mcp = ["mcp>=2.0"]
 dev = ["pytest>=7", "rich>=13"]
 

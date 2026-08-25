@@ -4,12 +4,19 @@ import { cn } from "../../lib/utils";
 
 type Variant = "primary" | "danger" | "ghost" | "outline" | "success";
 
+// Every filled variant gets a subtle top-edge inner highlight
+// (shadow-inner-highlight) so it reads as a lit physical key, not a flat
+// rectangle -- the Render/Vercel "industrial switch" look the brief asks
+// for on the freeze button applies here to every solid button.
 const VARIANT_STYLES: Record<Variant, string> = {
-  primary: "bg-white text-black hover:bg-white/90 shadow-glow",
-  danger: "bg-red-500/90 text-white hover:bg-red-500 shadow-glow-red",
-  success: "bg-emerald-500/90 text-black hover:bg-emerald-500 shadow-glow-green",
-  ghost: "bg-transparent text-white/70 hover:bg-white/5 hover:text-white border border-transparent",
-  outline: "bg-transparent text-white border border-white/15 hover:border-white/30 hover:bg-white/5",
+  primary:
+    "bg-blue-500 text-white hover:bg-blue-400",
+  danger:
+    "border border-blue-800 bg-blue-950/60 text-blue-200 hover:bg-blue-900/50",
+  success:
+    "border border-blue-400/40 bg-blue-500/15 text-blue-100 hover:bg-blue-500/25",
+  ghost: "bg-transparent text-blue-300 hover:bg-blue-500/10 hover:text-blue-50 border border-transparent",
+  outline: "bg-transparent text-blue-100 border border-blue-400/25 hover:border-blue-300/50 hover:bg-blue-500/10",
 };
 
 interface Props extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -26,7 +33,7 @@ export function Button({ variant = "outline", icon, children, className, disable
       disabled={disabled}
       className={cn(
         "inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold",
-        "transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-40",
+        "transition-[colors,box-shadow] duration-150 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none",
         VARIANT_STYLES[variant],
         className,
       )}

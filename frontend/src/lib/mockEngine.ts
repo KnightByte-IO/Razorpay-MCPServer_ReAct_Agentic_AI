@@ -1,6 +1,7 @@
 import { MOCK_CATALOG } from "./catalog";
 import type {
   Budget,
+  CatalogItem,
   Delegator,
   DecideRequest,
   DecideResponse,
@@ -30,9 +31,15 @@ const nextId = (prefix: string) => `${prefix}_${(++idCounter).toString(36)}${Mat
 
 interface MockBudgetState extends Budget {
   auditLog: AuditEntry[];
+  expiresAt?: number;
 }
 
 const store = new Map<string, MockBudgetState>();
+const proposals = new Map<string, { budgetId: string; sku: string; name: string; thought: string; cost: number; consumed: boolean }>();
+const payments = new Map<string, {
+  payment_id: string; budgetId: string; sku: string; name: string; cost: number;
+  status: string; spend_token: string; payerId?: string;
+}>();
 
 function rupees(amount: number): number {
   return Math.round(amount * 100);
@@ -53,6 +60,7 @@ export function createSingleBudget(principal: string, amountRupees: number): Bud
     remaining_label: fmtInr(limit),
     consensus_k: null,
     principal,
+    spend_token: nextId("spk"),
     auditLog: [],
   };
   store.set(budget.budget_id, budget);
@@ -74,6 +82,7 @@ export function createPoolBudget(
       headroom_label: fmtInr(limit),
       sub_limit_label: fmtInr(limit),
       vote_policy: d.votePolicy,
+      vote_token: nextId("vtk"),
     };
   });
   const total = delegators.reduce((sum, d) => sum + d.sub_limit, 0);
@@ -85,6 +94,7 @@ export function createPoolBudget(
     total_limit_label: fmtInr(total),
     remaining_label: fmtInr(total),
     consensus_k: consensusK,
+    spend_token: nextId("spk"),
     delegators,
     auditLog: [],
   };
@@ -111,10 +121,13 @@ export function getAudit(budgetId: string): AuditEntry[] {
  * actually calling an LLM. */
 export function propose(
   budgetId: string,
-  opts: { category?: string; forceSku?: string; goalText?: string; attempted: AttemptedStep[] },
+  opts: { category?: string; forceSku?: string; goalText?: string; attempted: AttemptedStep[]; spendToken?: string },
 ): ProposeResponse {
   const budget = store.get(budgetId);
   if (!budget) throw new Error("unknown budget");
+  if (opts.spendToken && budget.spend_token && opts.spendToken !== budget.spend_token) {
+    throw new Error("invalid spend_token");
+  }
 
   const attemptedSkus = new Set(opts.attempted.map((a) => a.sku));
 
@@ -128,6 +141,17 @@ export function propose(
     candidates = [...byName, ...byCategory, ...MOCK_CATALOG];
   } else if (opts.category) {
     candidates = MOCK_CATALOG.filter((i) => i.category === opts.category);
+  }
+
+  const lastApproved = [...opts.attempted].reverse().find((a) => a.approved);
+  if (lastApproved && !opts.forceSku) {
+    const src = MOCK_CATALOG.find((i) => i.sku === lastApproved.sku);
+    const preferred = (src?.complements ?? [])
+      .map((sku) => MOCK_CATALOG.find((i) => i.sku === sku))
+      .filter((i): i is CatalogItem => !!i && !attemptedSkus.has(i.sku));
+    if (preferred.length) {
+      candidates = [...preferred, ...candidates];
+    }
   }
 
   const next = candidates.find((i) => !attemptedSkus.has(i.sku) && (opts.forceSku ? true : i.price <= budget.remaining || attemptedSkus.size === 0));
@@ -153,8 +177,19 @@ export function propose(
     ? (budget.delegators ?? []).filter((d) => d.vote_policy === "prompt").map((d) => ({ delegation_id: d.delegation_id, name: d.name }))
     : [];
 
+  const proposalId = nextId("prp");
+  proposals.set(proposalId, {
+    budgetId,
+    sku: next.sku,
+    name: next.name,
+    thought,
+    cost: next.price,
+    consumed: false,
+  });
+
   return {
     done: false,
+    proposal_id: proposalId,
     thought,
     action: { tool_name: "create_order", args: { sku: next.sku, name: next.name }, cost: next.price, cost_label: next.price_label },
     needs_votes: needsVotes,
@@ -173,65 +208,166 @@ function simulateGateway(): { ok: boolean; ref: string; detail: string } {
 export function decide(req: DecideRequest): DecideResponse {
   const budget = store.get(req.budget_id);
   if (!budget) throw new Error("unknown budget");
-
-  if (budget.owner_type === "buyer") {
-    if (req.cost > budget.remaining) {
-      const reason = `exceeds remaining budget: cost ${req.cost} > remaining ${budget.remaining}`;
-      budget.auditLog.unshift({ decision: "refuse", cost: req.cost, cost_label: fmtInr(req.cost), reason, timestamp: Date.now() / 1000 });
-      return { approved: false, reason, gateway_ok: null, gateway_used: null, gateway_note: null, remaining: budget.remaining, remaining_label: fmtInr(budget.remaining) };
-    }
-    const gw = simulateGateway();
-    budget.remaining -= req.cost;
-    budget.remaining_label = fmtInr(budget.remaining);
-    const reason = "within limit";
-    budget.auditLog.unshift({
-      decision: "approve", cost: req.cost, cost_label: fmtInr(req.cost),
-      reason: gw.ok ? `${reason}; gateway: ${gw.ref}` : `${reason}; gateway failed: ${gw.detail}`,
-      timestamp: Date.now() / 1000,
-    });
-    return {
-      approved: true, reason, gateway_ok: gw.ok,
-      gateway_used: "offline", gateway_note: gw.ok ? `simulated order ${gw.ref}` : gw.detail,
-      remaining: budget.remaining, remaining_label: fmtInr(budget.remaining),
-    };
+  if (req.spend_token && budget.spend_token && req.spend_token !== budget.spend_token) {
+    throw new Error("invalid spend_token");
   }
-
-  // pooled: k-of-n consensus, then pick the approving delegate with the
-  // most headroom that can still cover cost (guard.py._select_delegation_with_headroom)
-  const delegators = budget.delegators ?? [];
-  const approvals = delegators.filter((d) => d.vote_policy === "always" || req.votes[d.delegation_id]).length;
-  if (approvals < (budget.consensus_k ?? 1)) {
-    const reason = `only ${approvals}/${budget.consensus_k} required approvals`;
-    budget.auditLog.unshift({ decision: "refuse", cost: req.cost, cost_label: fmtInr(req.cost), reason, timestamp: Date.now() / 1000 });
+  const pending = proposals.get(req.proposal_id);
+  if (!pending || pending.consumed || pending.budgetId !== req.budget_id) {
+    throw new Error("unknown or already-consumed proposal_id");
+  }
+  pending.consumed = true;
+  const cost = pending.cost;
+  const catalogItem = MOCK_CATALOG.find((i) => i.sku === pending.sku);
+  if (catalogItem && catalogItem.price !== cost) {
+    throw new Error("catalog price mismatch");
+  }
+  if (cost <= 0) {
+    const reason = "cost must be a positive amount";
+    budget.auditLog.unshift({ decision: "refuse", cost, cost_label: fmtInr(cost), reason, timestamp: Date.now() / 1000 });
     return { approved: false, reason, gateway_ok: null, gateway_used: null, gateway_note: null, remaining: budget.remaining, remaining_label: fmtInr(budget.remaining) };
   }
 
-  const approvingWithHeadroom = delegators
-    .filter((d) => (d.vote_policy === "always" || req.votes[d.delegation_id]) && d.headroom >= req.cost)
+  const voteApproved = (d: Delegator) => {
+    if (d.vote_policy === "always") return true;
+    const raw = req.votes[d.delegation_id];
+    if (typeof raw === "object" && raw && "approve" in raw) {
+      return Boolean(raw.approve) && raw.token === d.vote_token;
+    }
+    return false;
+  };
+
+  if (budget.owner_type === "buyer") {
+    if (cost > budget.remaining) {
+      const reason = `exceeds remaining budget: cost ${cost} > remaining ${budget.remaining}`;
+      budget.auditLog.unshift({ decision: "refuse", cost, cost_label: fmtInr(cost), reason, timestamp: Date.now() / 1000 });
+      return { approved: false, reason, gateway_ok: null, gateway_used: null, gateway_note: null, remaining: budget.remaining, remaining_label: fmtInr(budget.remaining) };
+    }
+    budget.remaining -= cost;
+    budget.remaining_label = fmtInr(budget.remaining);
+    const pid = nextId("pay");
+    payments.set(pid, {
+      payment_id: pid, budgetId: budget.budget_id, sku: pending.sku, name: pending.name, cost,
+      status: "requires_payment", spend_token: budget.spend_token ?? "",
+    });
+    budget.auditLog.unshift({
+      decision: "approve", cost, cost_label: fmtInr(cost),
+      reason: "within limit; awaiting checkout",
+      timestamp: Date.now() / 1000,
+    });
+    return {
+      approved: true, reason: "within limit", gateway_ok: null,
+      gateway_used: null, gateway_note: "Pay at checkout to capture the hold.",
+      remaining: budget.remaining, remaining_label: fmtInr(budget.remaining),
+      payment_id: pid, payment_required: true,
+      item: { sku: pending.sku, name: pending.name, cost, cost_label: fmtInr(cost) },
+    };
+  }
+
+  const delegators = budget.delegators ?? [];
+  const approving = delegators.filter(voteApproved);
+  if (approving.length < (budget.consensus_k ?? 1)) {
+    const reason = `only ${approving.length}/${budget.consensus_k} required approvals`;
+    budget.auditLog.unshift({ decision: "refuse", cost, cost_label: fmtInr(cost), reason, timestamp: Date.now() / 1000 });
+    return { approved: false, reason, gateway_ok: null, gateway_used: null, gateway_note: null, remaining: budget.remaining, remaining_label: fmtInr(budget.remaining) };
+  }
+
+  const approvingWithHeadroom = approving
+    .filter((d) => d.headroom >= cost)
     .sort((a, b) => b.headroom - a.headroom);
 
   if (approvingWithHeadroom.length === 0) {
     const reason = "consensus reached, but no single delegator has sufficient headroom";
-    budget.auditLog.unshift({ decision: "refuse", cost: req.cost, cost_label: fmtInr(req.cost), reason, timestamp: Date.now() / 1000 });
+    budget.auditLog.unshift({ decision: "refuse", cost, cost_label: fmtInr(cost), reason, timestamp: Date.now() / 1000 });
     return { approved: false, reason, gateway_ok: null, gateway_used: null, gateway_note: null, remaining: budget.remaining, remaining_label: fmtInr(budget.remaining) };
   }
 
   const payer = approvingWithHeadroom[0];
-  const gw = simulateGateway();
-  payer.sub_spent += req.cost;
-  payer.headroom -= req.cost;
+  payer.sub_spent += cost;
+  payer.headroom -= cost;
   payer.headroom_label = fmtInr(payer.headroom);
-  budget.remaining -= req.cost;
+  budget.remaining -= cost;
   budget.remaining_label = fmtInr(budget.remaining);
-  const reason = `within limit -- debited from ${payer.name}`;
+  const pid = nextId("pay");
+  payments.set(pid, {
+    payment_id: pid, budgetId: budget.budget_id, sku: pending.sku, name: pending.name, cost,
+    status: "requires_payment", spend_token: budget.spend_token ?? "", payerId: payer.delegation_id,
+  });
+  const reason = `consensus reached; funded by ${payer.name}`;
   budget.auditLog.unshift({
-    decision: "approve", cost: req.cost, cost_label: fmtInr(req.cost),
-    reason: gw.ok ? `${reason}; gateway: ${gw.ref}` : `${reason}; gateway failed: ${gw.detail}`,
+    decision: "approve", cost, cost_label: fmtInr(cost),
+    reason: `${reason}; awaiting checkout`,
     timestamp: Date.now() / 1000,
   });
   return {
-    approved: true, reason, gateway_ok: gw.ok,
-    gateway_used: "offline", gateway_note: gw.ok ? `simulated order ${gw.ref}` : gw.detail,
+    approved: true, reason, gateway_ok: null,
+    gateway_used: null, gateway_note: "Pay at checkout to capture the hold.",
     remaining: budget.remaining, remaining_label: fmtInr(budget.remaining),
+    payment_id: pid, payment_required: true,
+    item: { sku: pending.sku, name: pending.name, cost, cost_label: fmtInr(cost) },
+  };
+}
+
+export function getPayment(paymentId: string) {
+  const p = payments.get(paymentId);
+  if (!p) throw new Error("unknown payment");
+  return {
+    payment_id: p.payment_id,
+    status: p.status,
+    sku: p.sku,
+    name: p.name,
+    cost: p.cost,
+    cost_label: fmtInr(p.cost),
+    budget_id: p.budgetId,
+  };
+}
+
+export function confirmPay(body: {
+  payment_id: string;
+  spend_token: string;
+  card_number: string;
+  principal_id: string;
+}) {
+  const p = payments.get(body.payment_id);
+  if (!p) throw new Error("unknown payment");
+  if (p.status !== "requires_payment") throw new Error(`payment already ${p.status}`);
+  if (body.spend_token && p.spend_token && body.spend_token !== p.spend_token) throw new Error("invalid spend_token");
+  const budget = store.get(p.budgetId);
+  if (!budget) throw new Error("unknown budget");
+  const digits = body.card_number.replace(/\D/g, "");
+  const decline = digits.startsWith("4000000000000002");
+  if (decline) {
+    budget.remaining += p.cost;
+    budget.remaining_label = fmtInr(budget.remaining);
+    if (p.payerId && budget.delegators) {
+      const d = budget.delegators.find((x) => x.delegation_id === p.payerId);
+      if (d) {
+        d.sub_spent -= p.cost;
+        d.headroom += p.cost;
+        d.headroom_label = fmtInr(d.headroom);
+      }
+    }
+    p.status = "declined";
+    budget.auditLog.unshift({
+      decision: "refuse", cost: p.cost, cost_label: fmtInr(p.cost),
+      reason: "pseudo-acquirer declined card; authorization released",
+      timestamp: Date.now() / 1000,
+    });
+    return {
+      payment_id: p.payment_id, ok: false, status: "declined",
+      detail: "Card declined (test PAN 4000…0002).",
+      remaining: budget.remaining, remaining_label: budget.remaining_label,
+    };
+  }
+  p.status = "captured";
+  budget.auditLog.unshift({
+    decision: "approve", cost: p.cost, cost_label: fmtInr(p.cost),
+    reason: "pseudo-acquirer captured",
+    timestamp: Date.now() / 1000,
+  });
+  return {
+    payment_id: p.payment_id, ok: true, status: "captured",
+    detail: "test authorization captured",
+    remaining: budget.remaining, remaining_label: budget.remaining_label,
+    platform_ref: `pay_${Math.random().toString(36).slice(2, 10)}`,
   };
 }

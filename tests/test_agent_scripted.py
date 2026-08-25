@@ -61,13 +61,8 @@ class FullLoopTests(unittest.TestCase):
             if s.observation and s.observation.approved_by_guard and s.observation.gateway_ok is False
         ]
         self.assertTrue(len(approved_but_failed) >= 1)
-        # Guard approval already happened -- the budget WAS decremented,
-        # even though the simulated card declined. That's a deliberate,
-        # documented modeling choice (see agent.py's _execute_action):
-        # the guard's authorization is a real, logged fact regardless of
-        # what the external gateway subsequently does with it.
         final = self.storage.get_budget(budget.budget_id)
-        self.assertLess(final.remaining, rupees(5000))
+        self.assertEqual(final.remaining, rupees(5000))
 
     def test_pooled_session_spends_from_the_pool(self):
         pool = Budget.new_pool(consensus_k=1)
@@ -92,6 +87,29 @@ class FullLoopTests(unittest.TestCase):
             storage=self.storage, max_steps=2,
         )
         self.assertEqual(result.steps, 2)
+
+    def test_after_an_approved_item_the_policy_proposes_a_complement_upsell(self):
+        from boundedbuy.llm.base import AgentState, HistoryStep, Observation, Action
+        from boundedbuy.catalog import BY_SKU
+
+        towels = BY_SKU["KIT-007"]
+        state = AgentState(
+            goal="restock kitchen supplies",
+            principal_id="alice",
+            budget_id="bud_x",
+            remaining=rupees(2000) - towels.price,
+            history=[
+                HistoryStep(
+                    thought="buy towels",
+                    action=Action("create_order", {"sku": towels.sku, "name": towels.name}, towels.price, "t"),
+                    observation=Observation(approved_by_guard=True, guard_reason="ok", gateway_ok=True),
+                )
+            ],
+        )
+        out = ScriptedPolicy().decide(state)
+        self.assertIsInstance(out, Action)
+        self.assertEqual(out.args["sku"], "KIT-002")
+        self.assertIn("upsell", out.thought)
 
 
 if __name__ == "__main__":

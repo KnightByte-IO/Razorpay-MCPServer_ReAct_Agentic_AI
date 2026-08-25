@@ -17,7 +17,9 @@ export interface AgentStep {
   phase: StepPhase;
   thought?: string;
   action?: ProposedActionShape;
+  proposalId?: string;
   needsVotes?: NeedsVote[];
+  paymentId?: string;
   votes: Record<string, boolean>;
   guardReason?: string;
   gatewayNote?: string;
@@ -33,6 +35,7 @@ export function useAgentSession(
   principalId: string,
   onBudgetChange: (b: Budget) => void,
   onAuditChange: () => void,
+  onPaymentRequired?: (paymentId: string, budgetId: string) => void,
 ) {
   const [steps, setSteps] = useState<AgentStep[]>([]);
   const [busy, setBusy] = useState(false);
@@ -51,7 +54,11 @@ export function useAgentSession(
       setSteps((prev) => [...prev, { id, phase: "thinking", votes: {} }]);
 
       try {
-        const proposal = await api.propose(budget.budget_id, { ...opts, attempted });
+        const proposal = await api.propose(budget.budget_id, {
+          ...opts,
+          attempted,
+          spendToken: budget.spend_token,
+        });
 
         if (proposal.done) {
           setSteps((prev) => prev.filter((s) => s.id !== id));
@@ -65,13 +72,14 @@ export function useAgentSession(
           phase: needsVotes.length > 0 ? "awaiting-consensus" : "guard-checking",
           thought: proposal.thought,
           action: proposal.action,
+          proposalId: proposal.proposal_id,
           needsVotes,
           policyUsed: proposal.policy_used,
           policyNote: proposal.policy_note,
         });
 
         if (needsVotes.length === 0) {
-          await decideStep(id, proposal.action!, proposal.thought ?? "", {});
+          await decideStep(id, proposal.action!, proposal.proposal_id ?? "", {});
         } else {
           setBusy(false); // pause loop -- waiting on a human's votes via submitVotes()
         }
@@ -85,28 +93,42 @@ export function useAgentSession(
   );
 
   const decideStep = useCallback(
-    async (id: string, action: ProposedActionShape, thought: string, votes: Record<string, boolean>) => {
+    async (id: string, action: ProposedActionShape, proposalId: string, votes: Record<string, boolean>) => {
       if (!budget) return;
       setBusy(true);
       patch(id, { phase: "guard-checking", votes });
 
+      const votePayload: Record<string, { approve: boolean; token: string }> = {};
+      for (const [delId, approve] of Object.entries(votes)) {
+        const token = budget.delegators?.find((d) => d.delegation_id === delId)?.vote_token ?? "";
+        votePayload[delId] = { approve, token };
+      }
+
       try {
         const result = await api.decide({
           budget_id: budget.budget_id,
+          spend_token: budget.spend_token,
+          proposal_id: proposalId,
           principal_id: principalId,
-          thought,
-          tool_name: action.tool_name,
-          args: action.args,
-          cost: action.cost,
-          votes,
+          votes: votePayload,
         });
 
         const sku = String(action.args.sku ?? "");
         const name = String(action.args.name ?? sku);
 
+        const thought = steps.find((s) => s.id === id)?.thought ?? "";
+
         if (!result.approved) {
           patch(id, { phase: "refused", guardReason: result.reason });
           setAttempted((prev) => [...prev, { sku, name, cost: action.cost, approved: false, thought, reason: result.reason }]);
+        } else if (result.payment_required && result.payment_id) {
+          patch(id, {
+            phase: "gateway-checking",
+            guardReason: result.reason,
+            gatewayNote: "Ready to pay — the agent will keep shopping after checkout.",
+            paymentId: result.payment_id,
+          });
+          onPaymentRequired?.(result.payment_id, budget.budget_id);
         } else {
           patch(id, { phase: "gateway-checking", guardReason: result.reason });
           await new Promise((r) => setTimeout(r, 350));
@@ -121,7 +143,16 @@ export function useAgentSession(
         }
 
         const refreshed = await api.getBudget(budget.budget_id);
-        if (refreshed) onBudgetChange(refreshed);
+        if (refreshed) {
+          onBudgetChange({
+            ...refreshed,
+            spend_token: budget.spend_token,
+            delegators: refreshed.delegators?.map((d) => ({
+              ...d,
+              vote_token: budget.delegators?.find((x) => x.delegation_id === d.delegation_id)?.vote_token,
+            })),
+          });
+        }
         onAuditChange();
       } catch (err) {
         patch(id, { phase: "refused", guardReason: err instanceof Error ? err.message : "request failed" });
@@ -130,14 +161,14 @@ export function useAgentSession(
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [budget, principalId],
+    [budget, principalId, steps],
   );
 
   const submitVotes = useCallback(
     (id: string, votes: Record<string, boolean>) => {
       const step = steps.find((s) => s.id === id);
-      if (!step?.action) return;
-      decideStep(id, step.action, step.thought ?? "", votes);
+      if (!step?.action || !step.proposalId) return;
+      decideStep(id, step.action, step.proposalId, votes);
     },
     [steps, decideStep],
   );

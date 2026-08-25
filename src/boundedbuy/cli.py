@@ -14,9 +14,9 @@
                            the audit trail over HTTP instead of the CLI
 
 `demo` defaults to the offline fake gateway and scripted policy. Pass
---real-llm and/or --real-gateway to swap in ClaudePolicy (real Claude
-Messages API) and/or RazorpayMCPClient (real Razorpay MCP server) instead
--- both read credentials from the environment, or from a local .env (see
+--real-llm and/or --real-gateway to swap in GeminiPolicy (real Gemini
+API) and/or RazorpayMCPClient (real Razorpay MCP server) instead -- both
+read credentials from the environment, or from a local .env (see
 .env.example), loaded automatically at startup.
 
 No third-party dependency (argparse and the standard library are all
@@ -50,15 +50,15 @@ def _rule(char: str = "-", width: int = 78) -> None:
 def _make_policy(args: argparse.Namespace):
     if not getattr(args, "real_llm", False):
         return ScriptedPolicy()
-    from .llm.anthropic_client import ClaudePolicy
-    return ClaudePolicy()
+    from .llm.gemini_client import GeminiPolicy
+    return GeminiPolicy()
 
 
 def _make_gateway(args: argparse.Namespace):
     if not getattr(args, "real_gateway", False):
         return FakeRazorpayMCP()
-    from .mcp.razorpay_mcp import RazorpayMCPClient
-    return RazorpayMCPClient()
+    from .mcp.razorpay_rest import RazorpayRestGateway
+    return RazorpayRestGateway()
 
 
 def cmd_init(args: argparse.Namespace) -> None:
@@ -75,8 +75,8 @@ def cmd_demo(args: argparse.Namespace) -> None:
     gateway = _make_gateway(args)
     policy = _make_policy(args)
     if getattr(args, "real_llm", False):
-        print("(--real-llm: using ClaudePolicy -- the adversarial session's forced-SKU "
-              "hack is scripted-only, so Claude may refuse or substitute a cheaper item "
+        print("(--real-llm: using GeminiPolicy -- the adversarial session's forced-SKU "
+              "hack is scripted-only, so Gemini may refuse or substitute a cheaper item "
               "instead of being steered onto the exact over-limit SKU)\n")
 
     print("BoundedBuy demo -- single-party session")
@@ -187,11 +187,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_demo = sub.add_parser("demo", help="run single-party, pooled, and adversarial demo sessions")
     p_demo.add_argument("--db", default=DEFAULT_DB)
     p_demo.add_argument("--real-llm", action="store_true",
-                         help="use ClaudePolicy (real Claude Messages API) instead of the "
-                              "offline scripted policy; requires ANTHROPIC_API_KEY")
+                         help="use GeminiPolicy (real Gemini API) instead of the offline "
+                              "scripted policy; requires GEMINI_API_KEY")
     p_demo.add_argument("--real-gateway", action="store_true",
-                         help="use RazorpayMCPClient (real Razorpay MCP server) instead of "
-                              "the offline fake gateway; requires RAZORPAY_MCP_TOKEN")
+                         help="use Razorpay test-mode REST (api.razorpay.com) instead of "
+                              "the offline fake; requires RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET")
     p_demo.set_defaults(func=cmd_demo)
 
     p_eval = sub.add_parser("evaluate", help="run the evaluation harness")
@@ -233,7 +233,7 @@ def main() -> None:
         args.func(args)
     except RuntimeError as exc:
         # Missing credential / missing optional dependency, both raised as
-        # RuntimeError by ClaudePolicy and RazorpayMCPClient -- a clear,
+        # RuntimeError by GeminiPolicy and RazorpayMCPClient -- a clear,
         # well-formed refusal to proceed, not a stack trace (design goal G5).
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(1)

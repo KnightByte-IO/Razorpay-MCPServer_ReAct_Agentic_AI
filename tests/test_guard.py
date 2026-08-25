@@ -69,10 +69,29 @@ class SinglePartyGuardTests(unittest.TestCase):
         decision = self.guard.authorize_single("bud_doesnotexist", ProposedAction("a", "x", {}, 100))
         self.assertFalse(decision.approved)
 
-    def test_authorize_dispatches_to_single_party(self):
-        b = self._budget(1000)
-        decision = self.guard.authorize(b.budget_id, ProposedAction("a", "x", {}, rupees(200)))
-        self.assertTrue(decision.approved)
+    def test_negative_cost_is_refused(self):
+        b = self._budget(2000)
+        decision = self.guard.authorize_single(b.budget_id, ProposedAction("a", "create_order", {}, -50))
+        self.assertFalse(decision.approved)
+        self.assertEqual(self.storage.get_budget(b.budget_id).remaining, rupees(2000))
+
+    def test_catalog_mismatch_is_refused(self):
+        b = self._budget(2000)
+        decision = self.guard.authorize_single(
+            b.budget_id, ProposedAction("a", "create_order", {"sku": "KIT-007"}, 1),
+        )
+        self.assertFalse(decision.approved)
+
+    def test_expired_budget_is_refused(self):
+        from boundedbuy.models import now
+        b = Budget.new_single(rupees(2000))
+        b.expires_at = now() - 10
+        self.storage.create_budget(b)
+        decision = self.guard.authorize_single(
+            b.budget_id, ProposedAction("a", "create_order", {"sku": "KIT-007"}, rupees(199)),
+        )
+        self.assertFalse(decision.approved)
+        self.assertIn("expired", decision.reason)
 
 
 if __name__ == "__main__":
