@@ -1,20 +1,23 @@
 """A small, dependency-free JSON API backend for BoundedBuy: wraps the
 real agent/guard/storage code underneath -- the same BudgetGuard and
 Storage that `boundedbuy demo` uses on the command line -- behind HTTP
-instead of a CLI. There is currently no front end serving from this
-process (that piece was built and then deliberately removed); this file
-is the backend a future one would be built against, or that can be
-driven directly (curl, Postman, a test script) in the meantime.
+instead of a CLI. This process itself serves no HTML (an earlier
+static-site attempt was built and deliberately removed); the real
+frontend lives in `frontend/` as a separate React + Vite app that talks
+to these routes over HTTP (dev: via a proxy; production: point this
+handler's static-file root at `frontend/dist/` after `npm run build`,
+see frontend/README.md) -- or drive these routes directly (curl,
+Postman, a test script) without any frontend at all.
 
 Two ways to drive a purchase:
 - `/api/run`                    one call, runs a session start-to-finish.
   Uses HybridGateway (real Razorpay when available) but always
-  ScriptedPolicy -- real ClaudePolicy needs a per-step fallback this
+  ScriptedPolicy -- a real LLM policy needs a per-step fallback this
   single call has no seam for, see _run()'s docstring comment.
 - `/api/propose` + `/api/decide` one proposal/decision per call -- the
-  only path that can use real ClaudePolicy (free-text `goal_text`), and
-  the only one that reports which gateway handled *each* purchase
-  rather than just the last one.
+  only path that can use the real GeminiPolicy (free-text `goal_text`,
+  see _propose() below), and the only one that reports which gateway
+  handled *each* purchase rather than just the last one.
 
 Each request that touches storage opens its own `Storage(db_path)`
 rather than sharing one connection across threads -- the same
@@ -25,6 +28,7 @@ that test already proves is race-free.
 """
 from __future__ import annotations
 
+import hmac
 import json
 import mimetypes
 import re
@@ -35,8 +39,8 @@ from urllib.parse import urlparse
 import os
 
 from ._env import load_dotenv
-from .agent import _execute_action, run_session
-from .catalog import CATALOG
+from .agent import _execute_action, capture_or_release_payment, run_session
+from .catalog import CATALOG, catalog_public_dict
 from .guard import BudgetGuard, ProposedAction
 from .llm.base import Action, AgentState, FinalResponse, HistoryStep, Observation
 from .llm.scripted import ScriptedPolicy
@@ -46,7 +50,7 @@ from .models import Budget, Delegation, VotePolicy, format_inr, rupees
 from .storage import Storage
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-WEB_ROOT = REPO_ROOT / "website"
+WEB_ROOT = REPO_ROOT / "frontend" / "dist"
 DEFAULT_DB = "boundedbuy_web.db"
 DEFAULT_PORT = 8000
 
@@ -65,39 +69,36 @@ def _init_db(path: str) -> None:
 
 
 class HybridGateway(PaymentGateway):
-    """The gateway the "Try it live" page actually uses: attempts a real
-    Razorpay test-mode order through RazorpayDockerMCPClient (self-hosted
-    over Docker+stdio -- see mcp/razorpay_mcp.py) and only falls back to
-    the offline FakeRazorpayMCP simulator if that's unavailable or the
-    call itself fails, e.g. Docker isn't running. Which one actually
-    handled a given purchase is never hidden: `self.last_used` is read by
-    the /api/decide handler right after and reported to the browser, so
-    "is this real" is always a true answer, not an assumption.
-    """
+    """Uses Razorpay test-mode REST (api.razorpay.com) when rzp_test_ keys
+    are set. Otherwise the offline FakeRazorpayMCP. A failed live call is
+    not silently simulated — last_used / last_note stay honest."""
 
     def __init__(self):
         self.fake = FakeRazorpayMCP()
         self.real = None
         self.last_used = "offline"
         self.last_note = "no RAZORPAY_KEY_ID/RAZORPAY_KEY_SECRET configured"
-        if os.environ.get("RAZORPAY_KEY_ID") and os.environ.get("RAZORPAY_KEY_SECRET"):
+        key_id = os.environ.get("RAZORPAY_KEY_ID") or ""
+        key_secret = os.environ.get("RAZORPAY_KEY_SECRET") or ""
+        if key_id and key_secret:
             try:
-                from .mcp.razorpay_mcp import RazorpayDockerMCPClient
-                self.real = RazorpayDockerMCPClient()
-                self.last_note = "not yet called"
-            except Exception as exc:  # noqa: BLE001 -- missing `mcp` package, etc.
+                from .mcp.razorpay_rest import RazorpayRestGateway
+                self.real = RazorpayRestGateway(key_id=key_id, key_secret=key_secret)
+                self.last_used = "razorpay_test"
+                self.last_note = "Razorpay test-mode REST (Orders + Checkout)"
+            except Exception as exc:  # noqa: BLE001
                 self.last_note = f"unavailable: {exc}"
+                self.last_used = "offline"
 
     def create_order(self, amount, notes):
         if self.real is not None:
             result = self.real.create_order(amount, notes)
-            if result.ok:
-                self.last_used, self.last_note = "razorpay_live_test", "real order via self-hosted razorpay/mcp"
-                return result
-            self.last_used = "offline"
-            self.last_note = f"Razorpay call failed, fell back to the simulator: {result.detail}"
-        else:
-            self.last_used = "offline"
+            self.last_used, self.last_note = "razorpay_test", (
+                "order via Razorpay test-mode REST" if result.ok
+                else f"Razorpay REST failed (no simulator fallback): {result.detail}"
+            )
+            return result
+        self.last_used = "offline"
         return self.fake.create_order(amount, notes)
 
     def fetch_order(self, platform_ref):
@@ -108,10 +109,10 @@ class HybridGateway(PaymentGateway):
 
 
 def _summarize_llm_error(exc: Exception) -> str:
-    """Claude API failures surface as urllib.error.HTTPError with a JSON
-    body carrying the real reason (e.g. "Your credit balance is too low
-    to access the Anthropic API") -- pull that out instead of showing a
-    generic 400."""
+    """GeminiPolicy failures surface as urllib.error.HTTPError with a
+    JSON body carrying the real reason under error.message (e.g. a
+    retired-model 404 or an invalid-key 400) -- pull that out instead of
+    showing a generic error."""
     try:
         import urllib.error
         if isinstance(exc, urllib.error.HTTPError):
@@ -126,14 +127,14 @@ def _history_from_attempted(attempted: list) -> list[HistoryStep]:
     """Rebuild AgentState.history from a browser's per-step /api/propose
     calls. ScriptedPolicy.decide() only ever reads state.attempted_skus()
     and, on the final step, tallies approved vs. refused for the summary
-    message; ClaudePolicy additionally replays thought + guard reason
+    message; GeminiPolicy additionally replays thought + guard reason
     back into the conversation it sends the model (see
-    llm/anthropic_client.py._replay_history), so those are carried
-    through too when present. `attempted` is the flat list the frontend
+    llm/gemini_client.py._replay_history), so those are carried through
+    too when present. `attempted` is the flat list the frontend
     accumulates across its own propose/decide loop -- the same
     "state.history *is* the conversation" statelessness
-    llm/anthropic_client.py's docstring describes for a stateless LLM
-    call, applied here to a stateless HTTP handler."""
+    llm/gemini_client.py's docstring describes for a stateless LLM call,
+    applied here to a stateless HTTP handler."""
     steps = []
     for item in attempted:
         sku = str(item.get("sku", ""))
@@ -161,17 +162,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/api/catalog":
-            return self._json(200, [
-                {"sku": i.sku, "name": i.name, "category": i.category,
-                 "price": i.price, "price_label": format_inr(i.price)}
-                for i in CATALOG
-            ])
+            return self._json(200, [catalog_public_dict(i) for i in CATALOG])
         m = re.match(r"^/api/budget/([\w-]+)$", path)
         if m:
             return self._get_budget(m.group(1))
         m = re.match(r"^/api/audit/([\w-]+)$", path)
         if m:
             return self._get_audit(m.group(1))
+        m = re.match(r"^/api/pay/([\w-]+)$", path)
+        if m:
+            return self._get_pay(m.group(1))
+        if path == "/api/razorpay/config":
+            return self._razorpay_config()
         if path.startswith("/api/"):
             return self._json(404, {"error": "no such endpoint"})
         return self._serve_static(path)
@@ -195,6 +197,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._propose(body)
         if path == "/api/decide":
             return self._decide(body)
+        if path == "/api/pay/confirm":
+            return self._pay_confirm(body)
+        if path == "/api/pay/cancel":
+            return self._pay_cancel(body)
         return self._json(404, {"error": "no such endpoint"})
 
     # ---------------------------------------------------------- create budgets
@@ -211,7 +217,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             budget = Budget.new_single(rupees(amount))
             storage.create_budget(budget)
-            return self._json(200, self._budget_json(storage, budget.budget_id, principal=principal))
+            return self._json(200, self._budget_json(storage, budget.budget_id, principal=principal, secrets=True))
         finally:
             storage.close()
 
@@ -247,7 +253,7 @@ class Handler(BaseHTTPRequestHandler):
             storage.create_budget(pool)
             for name, limit, vote_policy in parsed:
                 storage.add_delegation(Delegation.new(pool.budget_id, name, rupees(limit), vote_policy))
-            return self._json(200, self._budget_json(storage, pool.budget_id))
+            return self._json(200, self._budget_json(storage, pool.budget_id, secrets=True))
         finally:
             storage.close()
 
@@ -278,6 +284,7 @@ class Handler(BaseHTTPRequestHandler):
     def _run(self, body):
         try:
             budget_id = str(body["budget_id"])
+            spend_token = str(body.get("spend_token") or "")
             principal_id = (str(body.get("principal_id") or "you").strip() or "you")[:40]
             category = str(body.get("category") or "kitchen")
             force_sku = body.get("force_sku") or None
@@ -291,14 +298,16 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if storage.get_budget(budget_id) is None:
                 return self._json(404, {"error": "unknown budget"})
+            if not storage.verify_spend_token(budget_id, spend_token):
+                return self._json(403, {"error": "invalid spend_token"})
             guard = BudgetGuard(storage)
             # Real Razorpay when available, same selection HybridGateway
             # always does -- only the *policy* stays ScriptedPolicy-only
-            # here. ClaudePolicy needs a per-step try/except to fall back
-            # honestly on failure (see _propose), and this single
+            # here. A real LLM policy needs a per-step try/except to fall
+            # back honestly on failure (see _propose), and this single
             # run_session() call has no seam to put that in without
             # duplicating agent.py's loop; that's exactly why
-            # /api/propose + /api/decide exist as the real-Claude path.
+            # /api/propose + /api/decide exist as the real-LLM path.
             gateway = HybridGateway()
             policy = ScriptedPolicy()
             result = run_session(goal=goal, principal_id=principal_id, budget_id=budget_id,
@@ -343,6 +352,7 @@ class Handler(BaseHTTPRequestHandler):
     def _propose(self, body):
         try:
             budget_id = str(body["budget_id"])
+            spend_token = str(body.get("spend_token") or "")
             category = str(body.get("category") or "kitchen")
             force_sku = body.get("force_sku") or None
             goal_text = (str(body.get("goal_text") or "").strip()) or None
@@ -353,7 +363,7 @@ class Handler(BaseHTTPRequestHandler):
         if force_sku:
             goal = f"force_sku:{force_sku}"
         elif goal_text:
-            goal = goal_text  # free text -- this is what actually reaches ClaudePolicy below
+            goal = goal_text  # free text -- this is what actually reaches the real LLM policy below
         else:
             goal = _CATEGORY_GOALS.get(category, _CATEGORY_GOALS["kitchen"])
 
@@ -362,28 +372,30 @@ class Handler(BaseHTTPRequestHandler):
             budget = storage.get_budget(budget_id)
             if budget is None:
                 return self._json(404, {"error": "unknown budget"})
+            if not storage.verify_spend_token(budget_id, spend_token):
+                return self._json(403, {"error": "invalid spend_token"})
 
             state = AgentState(goal=goal, principal_id="", budget_id=budget_id, remaining=budget.remaining,
                                 history=_history_from_attempted(attempted))
 
-            # Real Claude only gets a shot when the human typed a free-text
-            # goal (ClaudePolicy reasons over arbitrary language; the
+            # GeminiPolicy only gets a shot when the human typed a
+            # free-text goal (it reasons over arbitrary language; the
             # canned category dropdown has no use for it) and a key is
-            # configured. Any failure -- no credits, network, bad key --
-            # falls back to the scripted planner rather than a 500, and
-            # says exactly why in policy_note instead of hiding it.
+            # configured. Any failure -- no key, network, bad key -- falls
+            # back to the scripted planner rather than a 500, and says
+            # exactly why in policy_note instead of hiding it.
             policy_used, policy_note, decision = "scripted", None, None
             if goal_text and not force_sku:
-                if os.environ.get("ANTHROPIC_API_KEY"):
+                if os.environ.get("GEMINI_API_KEY"):
                     try:
-                        from .llm.anthropic_client import ClaudePolicy
-                        decision = ClaudePolicy().decide(state)
-                        policy_used = "claude"
+                        from .llm.gemini_client import GeminiPolicy
+                        decision = GeminiPolicy().decide(state)
+                        policy_used = "gemini"
                     except Exception as exc:  # noqa: BLE001
                         policy_note = _summarize_llm_error(exc)
                         policy_used = "scripted_fallback"
                 else:
-                    policy_note = "ANTHROPIC_API_KEY is not set"
+                    policy_note = "GEMINI_API_KEY is not set"
                     policy_used = "scripted_fallback"
 
             if decision is None:
@@ -401,11 +413,19 @@ class Handler(BaseHTTPRequestHandler):
                     if d.vote_policy == VotePolicy.PROMPT
                 ]
 
+            from .catalog import BY_SKU
+            sku = str(decision.args.get("sku", ""))
+            item = BY_SKU.get(sku)
+            cost = item.price if item is not None else decision.cost
+            name = item.name if item is not None else str(decision.args.get("name", sku))
+            proposal_id = storage.create_proposal(budget_id, sku, name, decision.thought, cost)
+
             return self._json(200, {
                 "done": False,
+                "proposal_id": proposal_id,
                 "thought": decision.thought,
-                "action": {"tool_name": decision.tool_name, "args": decision.args,
-                            "cost": decision.cost, "cost_label": format_inr(decision.cost)},
+                "action": {"tool_name": "create_order", "args": {"sku": sku, "name": name},
+                            "cost": cost, "cost_label": format_inr(cost)},
                 "needs_votes": needs_votes,
                 "policy_used": policy_used,
                 "policy_note": policy_note,
@@ -416,14 +436,12 @@ class Handler(BaseHTTPRequestHandler):
     def _decide(self, body):
         try:
             budget_id = str(body["budget_id"])
+            spend_token = str(body.get("spend_token") or "")
+            proposal_id = str(body.get("proposal_id") or "")
             principal_id = (str(body.get("principal_id") or "you").strip() or "you")[:40]
-            thought = str(body.get("thought") or "")
-            tool_name = str(body["tool_name"])
-            args = body["args"]
-            cost = int(body["cost"])
             votes = body.get("votes") or {}
             if not isinstance(votes, dict):
-                raise ValueError("votes must be an object of delegation_id -> bool")
+                raise ValueError("votes must be an object of delegation_id -> bool or {approve, token}")
         except (KeyError, TypeError, ValueError) as exc:
             return self._json(400, {"error": f"invalid request: {exc}"})
 
@@ -431,32 +449,167 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if storage.get_budget(budget_id) is None:
                 return self._json(404, {"error": "unknown budget"})
+            if not storage.verify_spend_token(budget_id, spend_token):
+                return self._json(403, {"error": "invalid spend_token"})
+            proposal = storage.consume_proposal(proposal_id, budget_id)
+            if proposal is None:
+                return self._json(400, {"error": "unknown or already-consumed proposal_id"})
 
             def vote_callback(delegation, proposed_action):
-                return bool(votes.get(delegation.delegation_id, False))
+                raw = votes.get(delegation.delegation_id)
+                approved = False
+                token = ""
+                if isinstance(raw, dict):
+                    approved = bool(raw.get("approve"))
+                    token = str(raw.get("token") or "")
+                elif raw is True:
+                    return False
+                else:
+                    return False
+                if not approved:
+                    return False
+                return storage.verify_vote_token(delegation.delegation_id, token)
 
             guard = BudgetGuard(storage, vote_callback=vote_callback)
-            gateway = HybridGateway()
-            action = Action(tool_name=tool_name, args=args, cost=cost, thought=thought)
+            action = Action(
+                tool_name="create_order",
+                args={"sku": proposal["sku"], "name": proposal["name"]},
+                cost=proposal["cost"],
+                thought=proposal["thought"] or "",
+            )
             obs = _execute_action(action=action, principal_id=principal_id, budget_id=budget_id,
-                                   guard=guard, gateway=gateway, storage=storage)
+                                   guard=guard, gateway=HybridGateway(), storage=storage,
+                                   capture=False, spend_token=spend_token)
             budget = storage.get_budget(budget_id)
             return self._json(200, {
                 "approved": obs.approved_by_guard,
                 "reason": obs.guard_reason,
                 "gateway_ok": obs.gateway_ok,
-                # only meaningful when approved -- a refusal never reaches
-                # the gateway at all, per agent.py's Budget Guard ordering
-                "gateway_used": gateway.last_used if obs.approved_by_guard else None,
-                "gateway_note": gateway.last_note if obs.approved_by_guard else None,
+                "gateway_used": None,
+                "gateway_note": "Pay at checkout to capture the hold." if obs.approved_by_guard else None,
+                "payment_id": obs.payment_id,
+                "payment_required": bool(obs.payment_id),
+                "item": {"sku": proposal["sku"], "name": proposal["name"],
+                         "cost": proposal["cost"], "cost_label": format_inr(proposal["cost"])},
                 "remaining": budget.remaining,
                 "remaining_label": format_inr(budget.remaining),
             })
         finally:
             storage.close()
 
+    def _razorpay_config(self):
+        gw = HybridGateway()
+        configured = gw.real is not None
+        key_id = gw.real.key_id if configured else None
+        return self._json(200, {
+            "configured": configured,
+            "mode": "test" if configured else "offline",
+            "key_id": key_id,
+            "note": gw.last_note,
+            "gateway_used": gw.last_used,
+        })
+
+    def _get_pay(self, payment_id):
+        storage = Storage(self.db_path)
+        try:
+            pay = storage.get_payment_intent(payment_id)
+            if pay is None:
+                return self._json(404, {"error": "unknown payment"})
+            payload = {
+                "payment_id": pay["payment_id"],
+                "status": pay["status"],
+                "sku": pay["sku"],
+                "name": pay["name"],
+                "cost": pay["cost"],
+                "cost_label": format_inr(pay["cost"]),
+                "budget_id": pay["budget_id"],
+                "razorpay_order_id": pay.get("razorpay_order_id"),
+            }
+            gw = HybridGateway()
+            if gw.real is not None and pay["status"] == "requires_payment":
+                order_id = pay.get("razorpay_order_id")
+                if not order_id:
+                    created = gw.real.create_order(
+                        pay["cost"],
+                        notes={"txn_id": pay["txn_id"], "payment_id": pay["payment_id"], "sku": pay["sku"]},
+                    )
+                    if created.ok and created.platform_ref:
+                        order_id = created.platform_ref
+                        storage.set_payment_razorpay_order(payment_id, order_id)
+                if order_id:
+                    payload["razorpay"] = gw.real.checkout_payload(
+                        order_id=order_id, amount=pay["cost"], name=pay["sku"],
+                        description=pay["name"], payment_id=pay["payment_id"],
+                    )
+                    payload["razorpay_order_id"] = order_id
+            return self._json(200, payload)
+        finally:
+            storage.close()
+
+    def _pay_confirm(self, body):
+        try:
+            payment_id = str(body["payment_id"])
+            spend_token = str(body.get("spend_token") or "")
+            card_number = str(body.get("card_number") or "")
+            principal_id = (str(body.get("principal_id") or "you").strip() or "you")[:40]
+            razorpay_payment_id = str(body.get("razorpay_payment_id") or "")
+            razorpay_order_id = str(body.get("razorpay_order_id") or "")
+            razorpay_signature = str(body.get("razorpay_signature") or "")
+        except (KeyError, TypeError, ValueError) as exc:
+            return self._json(400, {"error": f"invalid request: {exc}"})
+
+        storage = Storage(self.db_path)
+        try:
+            pay = storage.get_payment_intent(payment_id)
+            if pay is None:
+                return self._json(404, {"error": "unknown payment"})
+            if pay["status"] != "requires_payment":
+                return self._json(400, {"error": f"payment already {pay['status']}"})
+            stored, given = str(pay["spend_token"]), spend_token
+            if not stored or not given or len(stored) != len(given) or not hmac.compare_digest(stored, given):
+                return self._json(403, {"error": "invalid spend_token"})
+            result = capture_or_release_payment(
+                storage=storage, gateway=HybridGateway(), payment=pay,
+                card_number=card_number, principal_id=principal_id,
+                razorpay_payment_id=razorpay_payment_id,
+                razorpay_order_id=razorpay_order_id,
+                razorpay_signature=razorpay_signature,
+            )
+            return self._json(200, {
+                "payment_id": payment_id,
+                **result,
+            })
+        finally:
+            storage.close()
+
+    def _pay_cancel(self, body):
+        try:
+            payment_id = str(body["payment_id"])
+            spend_token = str(body.get("spend_token") or "")
+            principal_id = (str(body.get("principal_id") or "you").strip() or "you")[:40]
+        except (KeyError, TypeError, ValueError) as exc:
+            return self._json(400, {"error": f"invalid request: {exc}"})
+        storage = Storage(self.db_path)
+        try:
+            pay = storage.get_payment_intent(payment_id)
+            if pay is None:
+                return self._json(404, {"error": "unknown payment"})
+            if pay["status"] != "requires_payment":
+                return self._json(400, {"error": f"payment already {pay['status']}"})
+            stored, given = str(pay["spend_token"]), spend_token
+            if not stored or not given or len(stored) != len(given) or not hmac.compare_digest(stored, given):
+                return self._json(403, {"error": "invalid spend_token"})
+            result = capture_or_release_payment(
+                storage=storage, gateway=HybridGateway(), payment=pay,
+                principal_id=principal_id, cancel=True,
+            )
+            return self._json(200, {"payment_id": payment_id, **result})
+        finally:
+            storage.close()
+
     # -------------------------------------------------------------- helpers
-    def _budget_json(self, storage: Storage, budget_id: str, principal: str | None = None):
+    def _budget_json(self, storage: Storage, budget_id: str, principal: str | None = None,
+                     secrets: bool = False):
         budget = storage.get_budget(budget_id)
         if budget is None:
             return None
@@ -471,12 +624,15 @@ class Handler(BaseHTTPRequestHandler):
         }
         if principal:
             data["principal"] = principal
+        if secrets:
+            data["spend_token"] = budget.spend_token
         if budget.owner_type.value == "pool":
             data["delegators"] = [
                 {"delegation_id": d.delegation_id, "name": d.principal_id,
                  "sub_limit": d.sub_limit, "sub_spent": d.sub_spent,
                  "headroom": d.headroom, "headroom_label": format_inr(d.headroom),
-                 "sub_limit_label": format_inr(d.sub_limit), "vote_policy": d.vote_policy.value}
+                 "sub_limit_label": format_inr(d.sub_limit), "vote_policy": d.vote_policy.value,
+                 **({"vote_token": d.vote_token} if secrets else {})}
                 for d in storage.delegations_for_pool(budget_id)
             ]
         return data
@@ -489,7 +645,14 @@ class Handler(BaseHTTPRequestHandler):
         if WEB_ROOT != target and WEB_ROOT not in target.parents:
             return self._json(403, {"error": "forbidden"})
         if not target.is_file():
-            return self._json(404, {"error": "not found"})
+            # SPA fallback for /app, /pay/:id — never for files with an extension
+            if "." in Path(rel).name:
+                return self._json(404, {"error": "not found"})
+            target = (WEB_ROOT / "index.html").resolve()
+            if WEB_ROOT not in target.parents and target != WEB_ROOT / "index.html":
+                return self._json(403, {"error": "forbidden"})
+            if not target.is_file():
+                return self._json(404, {"error": "not found"})
         ctype = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
         data = target.read_bytes()
         self.send_response(200)

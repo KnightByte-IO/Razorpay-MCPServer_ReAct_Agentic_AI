@@ -19,8 +19,10 @@ and an atomic UPDATE are not.
 from __future__ import annotations
 
 import enum
+import secrets
 import time
 import uuid
+from decimal import Decimal, ROUND_HALF_UP
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -29,7 +31,7 @@ Money = int  # integer paise
 
 def rupees(amount: float) -> Money:
     """Convert a rupee amount (e.g. 199.50) to integer paise (19950)."""
-    return round(amount * 100)
+    return int((Decimal(str(amount)) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
 def format_inr(paise: Money) -> str:
@@ -40,6 +42,10 @@ def format_inr(paise: Money) -> str:
 
 def new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:16]}"
+
+
+def new_secret(prefix: str = "tok") -> str:
+    return f"{prefix}_{secrets.token_hex(16)}"
 
 
 def now() -> float:
@@ -85,6 +91,7 @@ class Budget:
     consensus_k: Optional[int] = None
     created_at: float = field(default_factory=now)
     expires_at: Optional[float] = None
+    spend_token: str = field(default_factory=lambda: new_secret("spk"))
 
     @classmethod
     def new_single(cls, limit: Money, *, risk_threshold: float = 1.0,
@@ -121,6 +128,7 @@ class Delegation:
     sub_limit: Money
     sub_spent: Money
     vote_policy: VotePolicy = VotePolicy.ALWAYS
+    vote_token: str = field(default_factory=lambda: new_secret("vtk"))
 
     @classmethod
     def new(cls, budget_id: str, principal_id: str, sub_limit: Money,
@@ -164,6 +172,7 @@ class AuditEntry:
     reason: str
     timestamp: float = field(default_factory=now)
     extra: Optional[dict] = None
+    budget_id: Optional[str] = None
 
 
 @dataclass

@@ -7,7 +7,7 @@ unloaded .env is exactly the kind of quiet wrong behavior design goal G5
 rules out).
 
 Reads KEY=VALUE lines from `path` into os.environ so credentials
-(ANTHROPIC_API_KEY, RAZORPAY_KEY_ID, ...) can live in a local, gitignored
+(GEMINI_API_KEY, RAZORPAY_KEY_ID, ...) can live in a local, gitignored
 file instead of being exported by hand every session -- see
 .env.example. A real environment variable, if already set, always wins
 over the file (setdefault, not assignment), which matches how every

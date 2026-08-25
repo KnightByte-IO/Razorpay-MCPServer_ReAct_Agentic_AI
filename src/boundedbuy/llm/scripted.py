@@ -21,14 +21,14 @@ and in the test suite:
    refusal path (guard -> refused -> logged -> loop continues) rather
    than only testing the guard in isolation (see tests/test_guard.py).
 
-Swap in llm.anthropic_client.ClaudePolicy for a real reasoning policy;
+Swap in llm.gemini_client.GeminiPolicy for a real reasoning policy;
 nothing else in agent.py or guard.py needs to change.
 """
 from __future__ import annotations
 
 import re
 
-from ..catalog import CATALOG, find_category
+from ..catalog import BY_SKU, CATALOG, find_category
 from ..models import format_inr
 from .base import Action, AgentState, FinalResponse, Policy, PolicyOutput
 
@@ -66,14 +66,33 @@ class ScriptedPolicy(Policy):
             (i for i in CATALOG if i.category == category and i.sku not in attempted),
             key=lambda i: i.price,
         )
+        last_ok = None
+        for step in reversed(state.history):
+            if step.observation and step.observation.approved_by_guard and step.action:
+                last_ok = step.action.args.get("sku")
+                break
+        if last_ok and last_ok in BY_SKU:
+            preferred = [sku for sku in BY_SKU[last_ok].complements if sku not in attempted]
+            if preferred:
+                head = [i for i in candidates if i.sku in preferred]
+                tail = [i for i in candidates if i.sku not in preferred]
+                candidates = head + tail
+
         for item in candidates:
             if item.price <= state.remaining:
+                upsell = last_ok and item.sku in BY_SKU[last_ok].complements
                 return Action(
                     tool_name="create_order",
                     args={"sku": item.sku, "name": item.name},
                     cost=item.price,
-                    thought=(f"{format_inr(state.remaining)} remaining; "
-                             f"{item.name} ({format_inr(item.price)}) fits -- propose it."),
+                    thought=(
+                        f"{format_inr(state.remaining)} remaining; "
+                        + (
+                            f"upsell {item.name} ({format_inr(item.price)}) after {last_ok} -- propose it."
+                            if upsell
+                            else f"{item.name} ({format_inr(item.price)}) fits -- propose it."
+                        )
+                    ),
                 )
 
         return FinalResponse(

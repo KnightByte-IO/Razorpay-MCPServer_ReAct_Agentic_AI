@@ -4,7 +4,7 @@ This is deliberately the *only* seam between "how the agent reasons" and
 "everything else" (the Budget Guard, the gateway, the audit log). A
 policy never touches storage, never sees a database connection, and
 never makes an authorization decision -- it only ever proposes. That
-separation is what makes ScriptedPolicy and ClaudePolicy fully
+separation is what makes ScriptedPolicy and GeminiPolicy fully
 interchangeable, and what makes it possible to unit-test the guard and
 the audit trail (tests/test_guard.py, test_storage_atomicity.py) without
 any policy, real or scripted, in the loop at all.
@@ -29,6 +29,7 @@ class Observation:
     guard_reason: str
     gateway_ok: Optional[bool] = None
     gateway_detail: str = ""
+    payment_id: Optional[str] = None
 
 
 @dataclass
