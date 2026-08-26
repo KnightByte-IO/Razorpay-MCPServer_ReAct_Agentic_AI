@@ -87,7 +87,24 @@ class RazorpayRestGateway(PaymentGateway):
                 detail=json.dumps({"id": order_id, "amount": data.get("amount"), "status": data.get("status")}),
             )
         except Exception as exc:  # noqa: BLE001
-            return GatewayResult(ok=False, platform_ref=None, status="error", detail=str(exc))
+            detail = str(exc)
+            if "401" in detail and "Authentication failed" in detail:
+                detail = (
+                    "Razorpay rejected RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET (HTTP 401). "
+                    "Dashboard → Account & Settings → API Keys → generate Test keys, "
+                    "paste both values into .env from the same generate, then restart serve."
+                )
+            return GatewayResult(ok=False, platform_ref=None, status="error", detail=detail)
+
+    def order_reachable(self, platform_ref: str) -> bool:
+        """True if this key pair can GET the order (same merchant)."""
+        if not platform_ref:
+            return False
+        try:
+            self._request("GET", f"/orders/{platform_ref}")
+            return True
+        except Exception:  # noqa: BLE001
+            return False
 
     def fetch_order(self, platform_ref: str) -> GatewayResult:
         try:
@@ -141,6 +158,11 @@ class RazorpayRestGateway(PaymentGateway):
             "order_id": order_id,
             "theme": {"color": "#2563eb"},
             "notes": {"sku": name[:256], "bb_pay": payment_id[:256]},
+            "prefill": {
+                "name": "Test Buyer",
+                "email": "success@razorpay",
+                "contact": "9999999999",
+            },
         }
 
 

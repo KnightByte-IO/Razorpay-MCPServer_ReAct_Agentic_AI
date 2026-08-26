@@ -41,10 +41,10 @@ export function SimpleGuide({ compact = false, onClose }: { compact?: boolean; o
 
       <ol className={compact ? "mt-2 space-y-2 text-sm text-blue-200/80" : "mt-10 grid gap-6 md:grid-cols-2 lg:grid-cols-4"}>
         {[
-          { n: "1", t: "Write what you need", d: "Example: “restock the kitchen for a week”. Then press Fill basket." },
-          { n: "2", t: "Check the list", d: "A box opens with products that fit your remaining money. Remove with minus. Add more with plus." },
-          { n: "3", t: "Say yes", d: "Press Approve and pay. You do not need to type a card number on this path." },
-          { n: "4", t: "See it is done", d: "A blue message at the bottom says payment is done. Your remaining money goes down." },
+          { n: "1", t: "Write what you need", d: "Example: “restock the kitchen for a week”. Send it in the chat. Then say “yes” or “all under my budget”." },
+          { n: "2", t: "Check the ticket", d: "Items appear on the right. Remove with minus, or tap the shelf to add more." },
+          { n: "3", t: "Say yes", d: "Press Review and pay, then Approve and pay. One checkout covers the whole list." },
+          { n: "4", t: "See it is done", d: "In Razorpay use Netbanking → Success if the card Continue button does nothing. A blue message then says payment is done." },
         ].map((s) => (
           <li key={s.n} className={compact ? "flex gap-2" : ""}>
             {!compact && <div className="text-xs font-medium text-blue-400">Step {s.n}</div>}
@@ -60,7 +60,7 @@ export function SimpleGuide({ compact = false, onClose }: { compact?: boolean; o
       {!compact && (
         <p className="mt-10 text-sm text-blue-300/70">
           Personal wallet = only you. Shared wallet = a family or team purse; some people may need to confirm.
-          You can change the amount and the people under Wallet settings.
+          You can change the purse amount and the people on the wallet card at the top. Press Save wallet.
         </p>
       )}
 

@@ -2,7 +2,7 @@ import { X, Plus, Minus } from "lucide-react";
 import { Button } from "./ui/Button";
 import { basketTotal } from "../lib/fillBasket";
 import { fmtInrFromPaise } from "../lib/utils";
-import type { CatalogItem } from "../lib/types";
+import type { CatalogItem, Delegator } from "../lib/types";
 
 interface Props {
   open: boolean;
@@ -11,18 +11,29 @@ interface Props {
   catalog: CatalogItem[];
   remainingPaise: number;
   busy: boolean;
+  pool?: { consensusK: number; delegators: Delegator[] } | null;
+  promptVotes: Record<string, boolean>;
+  onPromptVote: (delegationId: string, approve: boolean) => void;
   onClose: () => void;
   onChange: (next: CatalogItem[]) => void;
   onApprove: () => void;
 }
 
-export function BasketModal({ open, purpose, basket, catalog, remainingPaise, busy, onClose, onChange, onApprove }: Props) {
+export function BasketModal({
+  open, purpose, basket, catalog, remainingPaise, busy, pool, promptVotes, onPromptVote, onClose, onChange, onApprove,
+}: Props) {
   if (!open) return null;
 
   const total = basketTotal(basket);
   const leftover = remainingPaise - total;
   const inBasket = new Set(basket.map((i) => i.sku));
   const addable = catalog.filter((i) => !inBasket.has(i.sku) && i.price <= leftover);
+  const promptPeople = pool?.delegators.filter((d) => d.vote_policy === "prompt") ?? [];
+  const alwaysCount = pool?.delegators.filter((d) => d.vote_policy === "always").length ?? 0;
+  const promptYes = promptPeople.filter((d) => promptVotes[d.delegation_id]).length;
+  const approvals = alwaysCount + promptYes;
+  const needK = pool?.consensusK ?? 0;
+  const poolReady = !pool || approvals >= needK;
 
   const remove = (sku: string) => onChange(basket.filter((i) => i.sku !== sku));
   const add = (item: CatalogItem) => onChange([...basket, item]);
@@ -97,11 +108,42 @@ export function BasketModal({ open, purpose, basket, catalog, remainingPaise, bu
             <span>Still available after this</span>
             <span>{fmtInrFromPaise(Math.max(0, leftover))}</span>
           </div>
+          {pool && promptPeople.length > 0 && (
+            <div className="mb-4 rounded-xl border border-blue-400/20 bg-blue-950/40 px-3 py-3">
+              <p className="text-xs font-medium text-blue-100">
+                Shared purse — need {needK} approval{needK === 1 ? "" : "s"} ({alwaysCount} auto, {promptYes} confirmed)
+              </p>
+              <ul className="mt-2 space-y-2">
+                {promptPeople.map((d) => (
+                  <li key={d.delegation_id} className="flex items-center justify-between gap-2 text-sm">
+                    <span className="text-blue-200">{d.name} must confirm</span>
+                    <label className="flex items-center gap-2 text-xs text-blue-100">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(promptVotes[d.delegation_id])}
+                        disabled={busy}
+                        onChange={(e) => onPromptVote(d.delegation_id, e.target.checked)}
+                      />
+                      {d.name} says yes
+                    </label>
+                  </li>
+                ))}
+              </ul>
+              {!poolReady && (
+                <p className="mt-2 text-[11px] text-amber-300/80">Tick the people marked Must confirm, then pay.</p>
+              )}
+            </div>
+          )}
+          <p className="mb-3 text-[11px] leading-relaxed text-amber-200/80">
+            In Razorpay, skip Cards if Continue stays stuck. Open <strong>Netbanking</strong>, pick any
+            bank, then <strong>Success</strong>. Turn Brave Shields off on localhost or the card form never
+            advances.
+          </p>
           <div className="flex gap-2">
             <Button variant="ghost" className="flex-1" disabled={busy} onClick={onClose}>
               Cancel
             </Button>
-            <Button variant="primary" className="flex-1" disabled={busy || basket.length === 0 || leftover < 0} onClick={onApprove}>
+            <Button variant="primary" className="flex-1" disabled={busy || basket.length === 0 || leftover < 0 || !poolReady} onClick={onApprove}>
               {busy ? "Paying…" : "Approve and pay"}
             </Button>
           </div>

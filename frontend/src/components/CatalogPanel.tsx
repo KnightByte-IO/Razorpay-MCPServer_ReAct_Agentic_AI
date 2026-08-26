@@ -44,12 +44,14 @@ export function CatalogPanel({ catalog, busy, loading, onFillBasket }: Props) {
         <div className="flex items-end justify-between gap-4">
           <div>
             <h2 className="text-base font-semibold text-blue-50">Shop</h2>
-            <p className="mt-0.5 text-sm text-blue-300/60">Write what you need. The agent fills a basket you can edit, then pays after you approve.</p>
+            <p className="mt-0.5 text-sm text-blue-300/60">
+              Write what you need in ordinary words. The AI helper picks products from this shop. You can still add or remove before you pay.
+            </p>
           </div>
           <button
             type="button"
             disabled={busy}
-            onClick={() => onFillBasket(`Restock ${activeCategory}`, activeCategory)}
+            onClick={() => onFillBasket(intent.trim() || `Restock ${activeCategory}`, activeCategory)}
             className="rounded-lg bg-blue-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-400 disabled:opacity-40"
           >
             Fill basket
@@ -63,7 +65,7 @@ export function CatalogPanel({ catalog, busy, loading, onFillBasket }: Props) {
             value={intent}
             onChange={(e) => setIntent(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && submitIntent()}
-            placeholder="Describe the purpose, e.g. restock kitchen for a week"
+            placeholder="e.g. 3 kitchen products and 2 electronics"
             className="flex-1 bg-transparent text-sm text-blue-50 placeholder:text-blue-400/40 focus:outline-none"
           />
           <Button variant="primary" className="h-8 px-3 py-1 text-xs" disabled={busy || !intent.trim()} onClick={submitIntent}>

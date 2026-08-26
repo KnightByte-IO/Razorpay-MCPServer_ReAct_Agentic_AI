@@ -10,7 +10,7 @@ trail, not a static mockup.
 ```bash
 cd frontend
 npm install
-npm run dev          # http://localhost:5173, mock engine by default
+npm run dev          # http://localhost:5173 — live `/api` by default (needs `boundedbuy serve`)
 ```
 
 Runs immediately with **zero backend** -- `src/lib/mockEngine.ts`

@@ -179,3 +179,129 @@ class GeminiPolicy(Policy):
                         message=call.get("args", {}).get("message", "Done."),
                     )
         return FinalResponse(thought=" ".join(text_parts), message="Model returned no tool call; stopping.")
+
+    def plan_basket(self, goal: str, remaining: int, seed_sku: str | None = None) -> tuple[list[str], str]:
+        """Ask the model for a list of catalog SKUs that match the buyer's words."""
+        catalog_lines = "\n".join(
+            f"  {i.sku}  {i.name}  ({i.category})  {format_inr(i.price)}" for i in CATALOG
+        )
+        seed = f" Include {seed_sku} first if it exists." if seed_sku else ""
+        system = (
+            "You fill a shopping basket for a home-goods store. "
+            "Read the buyer's request carefully: counts, categories, and named products. "
+            "Pick only SKUs from the catalog. Do not spend more than the remaining budget. "
+            "Do not add extra categories they did not ask for. "
+            "Prefer cheaper items if the full request would overspend. "
+            "Reply with JSON only: {\"skus\": [\"KIT-007\"], \"thought\": \"one short sentence\"}."
+        )
+        user = (
+            f"Request: {goal}\nRemaining: {format_inr(remaining)}\n"
+            f"Catalog:\n{catalog_lines}\n{seed}"
+        )
+        payload = {
+            "contents": [{"role": "user", "parts": [{"text": user}]}],
+            "systemInstruction": {"parts": [{"text": system}]},
+            "generationConfig": {
+                "maxOutputTokens": 1024,
+                "temperature": 0.2,
+                "responseMimeType": "application/json",
+            },
+        }
+        req = urllib.request.Request(
+            f"{API_URL}/{self.model}:generateContent",
+            data=json.dumps(payload).encode("utf-8"),
+            method="POST",
+            headers={"content-type": "application/json", "x-goog-api-key": self.api_key},
+        )
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            response = json.loads(resp.read().decode("utf-8"))
+        text = ""
+        for cand in response.get("candidates") or []:
+            for part in cand.get("content", {}).get("parts", []):
+                if "text" in part:
+                    text += part["text"]
+        data = _extract_json(text)
+        skus = [str(s) for s in (data.get("skus") or []) if str(s) in BY_SKU]
+        thought = str(data.get("thought") or "Basket filled from your request.")
+        return skus, thought
+
+    def shop_chat(
+        self,
+        messages: list[dict[str, str]],
+        remaining: int,
+        current_skus: list[str],
+    ) -> dict[str, Any]:
+        """Conversational shop helper. Never charges; may only propose SKUs."""
+        catalog_lines = "\n".join(
+            f"  {i.sku}  {i.name}  ({i.category})  {format_inr(i.price)}" for i in CATALOG
+        )
+        held = ", ".join(current_skus) if current_skus else "(empty)"
+        system = (
+            "You are a shop helper for Northwind Home. Short, simple sentences. "
+            "Never claim money was charged. Payment is only after Approve. "
+            "Use only catalog SKUs. Stay under remaining budget. "
+            "When the buyer wants kitchen/stationery/electronics, or says yes / all / under budget / those, "
+            "put the matching SKUs in `skus` immediately. Do not ask which ones if they already said all or yes "
+            "after you listed products — fill the basket with those SKUs (as many as fit). "
+            "Keep prior basket SKUs unless they ask to remove or replace. "
+            "place_order true ONLY for place/pay/confirm/approve — not for a bare yes that means add items. "
+            "Never reply with a generic greeting if they already stated a category. "
+            "JSON: {\"reply\": \"...\", \"skus\": [\"KIT-007\"], \"place_order\": false}."
+        )
+        contents = []
+        for msg in messages[-12:]:
+            role = "user" if msg.get("role") == "user" else "model"
+            contents.append({"role": role, "parts": [{"text": str(msg.get("text") or "")[:2000]}]})
+        contents.append({
+            "role": "user",
+            "parts": [{"text": (
+                f"(system note) Remaining: {format_inr(remaining)}. "
+                f"Current basket SKUs: {held}. Catalog:\n{catalog_lines}"
+            )}],
+        })
+        payload = {
+            "contents": contents,
+            "systemInstruction": {"parts": [{"text": system}]},
+            "generationConfig": {
+                "maxOutputTokens": 1024,
+                    "temperature": 0.2,
+                "responseMimeType": "application/json",
+            },
+        }
+        req = urllib.request.Request(
+            f"{API_URL}/{self.model}:generateContent",
+            data=json.dumps(payload).encode("utf-8"),
+            method="POST",
+            headers={"content-type": "application/json", "x-goog-api-key": self.api_key},
+        )
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            response = json.loads(resp.read().decode("utf-8"))
+        text = ""
+        for cand in response.get("candidates") or []:
+            for part in cand.get("content", {}).get("parts", []):
+                if "text" in part:
+                    text += part["text"]
+        data = _extract_json(text)
+        skus = [str(s) for s in (data.get("skus") or current_skus) if str(s) in BY_SKU]
+        return {
+            "reply": str(data.get("reply") or ""),
+            "skus": skus,
+            "place_order": bool(data.get("place_order")),
+        }
+
+
+def _extract_json(text: str) -> dict[str, Any]:
+    text = (text or "").strip()
+    try:
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, dict) else {}
+    except json.JSONDecodeError:
+        start, end = text.find("{"), text.rfind("}")
+        if start >= 0 and end > start:
+            try:
+                parsed = json.loads(text[start : end + 1])
+                return parsed if isinstance(parsed, dict) else {}
+            except json.JSONDecodeError:
+                return {}
+        return {}
+
