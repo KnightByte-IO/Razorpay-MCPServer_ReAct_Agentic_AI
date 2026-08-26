@@ -1,24 +1,61 @@
 import { useEffect, useState, useCallback, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ScrollText, Wallet, Users2, RefreshCcw, ArrowLeft, CircleHelp } from "lucide-react";
+import { ScrollText, Wallet, Users2, RefreshCcw, ArrowLeft, CircleHelp, Receipt } from "lucide-react";
 import { VaultHeader } from "../components/VaultHeader";
 import { WalletCharts } from "../components/WalletCharts";
-import { WalletSetup, type MemberDraft } from "../components/WalletSetup";
+import { type MemberDraft } from "../components/WalletSetup";
 import { AgentStream } from "../components/AgentStream";
-import { CatalogPanel } from "../components/CatalogPanel";
+import { ProductShelf } from "../components/ProductShelf";
+import { OrderTicket } from "../components/OrderTicket";
 import { AuditDrawer } from "../components/AuditDrawer";
+import { BillReceipt } from "../components/BillReceipt";
+import { BillsDrawer } from "../components/BillsDrawer";
 import { Button } from "../components/ui/Button";
 import { api } from "../lib/api";
+import { listBills, saveBill, type SavedBill } from "../lib/bills";
 import { useAgentSession } from "../hooks/useAgentSession";
-import { fillBasket } from "../lib/fillBasket";
 import { BasketModal } from "../components/BasketModal";
-import { SimpleGuide } from "../components/SimpleGuide";
-import type { Budget, CatalogItem, AuditEntry, AttemptedStep } from "../lib/types";
+import { ShopChat, type ChatMsg } from "../components/ShopChat";
+import type { Budget, CatalogItem, AuditEntry } from "../lib/types";
 
 type Mode = "single" | "pool";
 
 const MODE_KEY = "bb_mode";
 const BUDGET_KEY = "bb_budget_id";
+
+function chatKey(budgetId: string) {
+  return `bb_chat_${budgetId}`;
+}
+function basketKey(budgetId: string) {
+  return `bb_basket_${budgetId}`;
+}
+
+function loadChat(budgetId: string): ChatMsg[] {
+  try {
+    const raw = localStorage.getItem(chatKey(budgetId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as ChatMsg[];
+    return Array.isArray(parsed) ? parsed.filter((m) => m?.role && m?.text).slice(-80) : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadBasket(budgetId: string): CatalogItem[] {
+  try {
+    const raw = localStorage.getItem(basketKey(budgetId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as CatalogItem[];
+    return Array.isArray(parsed) ? parsed.filter((i) => i?.sku && typeof i.price === "number") : [];
+  } catch {
+    return [];
+  }
+}
+
+function clearShopMemory(budgetId: string) {
+  localStorage.removeItem(chatKey(budgetId));
+  localStorage.removeItem(basketKey(budgetId));
+}
 
 function initialMode(search: URLSearchParams): Mode {
   const q = search.get("mode");
@@ -50,10 +87,34 @@ export function Vault() {
   const [purpose, setPurpose] = useState("");
   const [basket, setBasket] = useState<CatalogItem[]>([]);
   const [paying, setPaying] = useState(false);
+  const [promptVotes, setPromptVotes] = useState<Record<string, boolean>>({});
+  const [chat, setChat] = useState<ChatMsg[]>([]);
+  const [chatBusy, setChatBusy] = useState(false);
+  const [deskOpen, setDeskOpen] = useState(false);
+  const [billsOpen, setBillsOpen] = useState(false);
+  const [bills, setBills] = useState<SavedBill[]>(() => listBills());
+  const [activeBill, setActiveBill] = useState<SavedBill | null>(null);
+  const [receiptOpen, setReceiptOpen] = useState(false);
 
   const refreshAudit = useCallback((budgetId: string) => {
     api.getAudit(budgetId).then(setAuditEntries);
   }, []);
+
+  const syncFormFromBudget = (b: Budget) => {
+    if (b.owner_type === "pool" && b.delegators?.length) {
+      setMembers(
+        b.delegators.map((d) => ({
+          name: d.name,
+          limitRupees: Math.round(d.sub_limit / 100),
+          votePolicy: d.vote_policy,
+        })),
+      );
+      if (b.consensus_k) setConsensusK(b.consensus_k);
+    }
+    if (b.owner_type === "buyer") {
+      setAmount(Math.round(b.total_limit / 100));
+    }
+  };
 
   const persist = (m: Mode, budgetId: string) => {
     sessionStorage.setItem(MODE_KEY, m);
@@ -68,11 +129,17 @@ export function Vault() {
 
     if (!recreate && savedId && savedMode === m) {
       const [cat, existing] = await Promise.all([api.getCatalog(), api.getBudget(savedId)]);
+      const token = existing?.spend_token || sessionStorage.getItem(`bb_spend_${savedId}`) || "";
       const matches = existing && ((m === "single" && existing.owner_type === "buyer") || (m === "pool" && existing.owner_type === "pool"));
-      if (matches && existing) {
+      if (matches && existing && token) {
         setCatalog(cat);
-        setBudget(existing);
+        setBudget({ ...existing, spend_token: token });
+        syncFormFromBudget(existing);
+        sessionStorage.setItem(`bb_spend_${existing.budget_id}`, token);
         persist(m, existing.budget_id);
+        setChat(loadChat(existing.budget_id));
+        setBasket(loadBasket(existing.budget_id));
+        refreshAudit(existing.budget_id);
         setLoading(false);
         return;
       }
@@ -89,20 +156,34 @@ export function Vault() {
     ]);
     setCatalog(cat);
     setBudget(b);
+    syncFormFromBudget(b);
     if (b.spend_token) sessionStorage.setItem(`bb_spend_${b.budget_id}`, b.spend_token);
     persist(m, b.budget_id);
     setAuditEntries([]);
+    setChat([]);
+    setBasket([]);
+    clearShopMemory(b.budget_id);
     reset();
     setFrozen(false);
     setLoading(false);
-  }, [amount, consensusK, members]);
+  }, [amount, consensusK, members, refreshAudit]);
 
   useEffect(() => {
     bootstrap(mode, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
 
-  const { steps, busy, finalMessage, runProposal, submitVotes, reset } = useAgentSession(
+  useEffect(() => {
+    if (!budget?.budget_id) return;
+    try {
+      localStorage.setItem(chatKey(budget.budget_id), JSON.stringify(chat.slice(-80)));
+      localStorage.setItem(basketKey(budget.budget_id), JSON.stringify(basket));
+    } catch {
+      /* quota / private mode */
+    }
+  }, [budget?.budget_id, chat, basket]);
+
+  const { steps, finalMessage, submitVotes, reset } = useAgentSession(
     budget,
     "you",
     (b) => setBudget((prev) => {
@@ -129,66 +210,124 @@ export function Vault() {
     setMode(m);
   };
 
-  const openBasket = (goal: string, category: string, seedSku?: string) => {
+  const addFromShelf = (item: CatalogItem) => {
     if (!budget) return;
-    setPurpose(goal);
-    setBasket(fillBasket(catalog, budget.remaining, goal, category, seedSku));
-    setBasketOpen(true);
+    const used = basket.reduce((s, i) => s + i.price, 0);
+    if (basket.some((i) => i.sku === item.sku)) {
+      setToast("Already on the ticket");
+      window.setTimeout(() => setToast(null), 2500);
+      return;
+    }
+    if (item.price > budget.remaining - used) {
+      setToast("That does not fit the purse left");
+      window.setTimeout(() => setToast(null), 3000);
+      return;
+    }
+    setBasket((prev) => [...prev, item]);
+    setChat((prev) => [...prev, { role: "assistant", text: `On the ticket: ${item.name}.` }]);
+    const spend = sessionStorage.getItem(`bb_spend_${budget.budget_id}`) || budget.spend_token || "";
+    void api
+      .noteAudit({
+        budget_id: budget.budget_id,
+        spend_token: spend,
+        action: "shelf_add",
+        reason: `Added from shelf: ${item.name}`,
+        cost: item.price,
+      })
+      .then(() => refreshAudit(budget.budget_id))
+      .catch(() => undefined);
+  };
+
+  const removeFromTicket = (sku: string) => {
+    const item = basket.find((i) => i.sku === sku);
+    setBasket((prev) => prev.filter((i) => i.sku !== sku));
+    if (!budget || !item) return;
+    const spend = sessionStorage.getItem(`bb_spend_${budget.budget_id}`) || budget.spend_token || "";
+    void api
+      .noteAudit({
+        budget_id: budget.budget_id,
+        spend_token: spend,
+        action: "shelf_remove",
+        reason: `Removed from ticket: ${item.name}`,
+        cost: item.price,
+      })
+      .then(() => refreshAudit(budget.budget_id))
+      .catch(() => undefined);
+  };
+
+  const sendChat = async (text: string) => {
+    if (!budget) return;
+    const next: ChatMsg[] = [...chat, { role: "user", text }];
+    setChat(next);
+    setChatBusy(true);
+    try {
+      const spend = sessionStorage.getItem(`bb_spend_${budget.budget_id}`) || budget.spend_token || "";
+      const res = await api.shopChat({
+        budget_id: budget.budget_id,
+        spend_token: spend,
+        messages: next,
+        current_skus: basket.map((i) => i.sku),
+      });
+      setChat([...next, { role: "assistant", text: res.reply }]);
+      if (res.items.length) setBasket(res.items);
+      if (res.place_order && res.items.length) {
+        setPurpose(text);
+        setPromptVotes({});
+        setBasketOpen(true);
+      }
+      // Client-side note so History always gets Chat even if an old
+      // serve process answered /api/chat without writing audit.
+      const already = (await api.getAudit(budget.budget_id)).some(
+        (e) => e.action === "shop_chat" && e.reason.includes(text.slice(0, 40)),
+      );
+      if (!already) {
+        await api.noteAudit({
+          budget_id: budget.budget_id,
+          spend_token: spend,
+          action: "shop_chat",
+          reason: `Chat: "${text.slice(0, 100)}" → ${res.items.length} item(s)`,
+          cost: res.items.reduce((s, i) => s + i.price, 0),
+        }).catch(() => undefined);
+      }
+      refreshAudit(budget.budget_id);
+    } catch (e) {
+      setChat([...next, { role: "assistant", text: e instanceof Error ? e.message : "I could not reply." }]);
+    } finally {
+      setChatBusy(false);
+    }
   };
 
   const approveAndPay = async () => {
     if (!budget || basket.length === 0) return;
     setPaying(true);
-    const attempted: AttemptedStep[] = [];
-    let paid = 0;
-    let live = budget;
+    const spendKey = () =>
+      sessionStorage.getItem(`bb_spend_${budget.budget_id}`) || budget.spend_token || "";
     try {
-      for (const item of basket) {
-        const proposal = await api.propose(live.budget_id, {
-          forceSku: item.sku,
-          attempted,
-          spendToken: live.spend_token,
-        });
-        if (proposal.done || !proposal.proposal_id || !proposal.action) continue;
-
-        const votePayload: Record<string, { approve: boolean; token: string }> = {};
-        for (const v of proposal.needs_votes ?? []) {
-          const token = live.delegators?.find((d) => d.delegation_id === v.delegation_id)?.vote_token ?? "";
-          votePayload[v.delegation_id] = { approve: true, token };
+      const token = spendKey();
+      if (!token) {
+        throw new Error("Wallet key missing. Press Reset, then try again.");
+      }
+      const votePayload: Record<string, { approve: boolean; token: string }> = {};
+      for (const d of budget.delegators ?? []) {
+        if (d.vote_policy !== "prompt") continue;
+        const tok = d.vote_token ?? "";
+        if (promptVotes[d.delegation_id] && !tok) {
+          throw new Error("Confirm keys missing. Press Save wallet, then try again.");
         }
-
-        const decision = await api.decide({
-          budget_id: live.budget_id,
-          spend_token: live.spend_token,
-          proposal_id: proposal.proposal_id,
-          principal_id: "you",
-          votes: votePayload,
-        });
-
-        attempted.push({
-          sku: item.sku,
-          name: item.name,
-          cost: item.price,
-          approved: decision.approved,
-        });
-
-        if (!decision.approved || !decision.payment_id) continue;
-
-        const spend = sessionStorage.getItem(`bb_spend_${live.budget_id}`) ?? live.spend_token ?? "";
-        const captured = await api.settlePayment({
-          payment_id: decision.payment_id,
-          spend_token: spend,
-          principal_id: "you",
-          card_number: "4111111111111111",
-        });
-        if (captured.ok) paid += 1;
-        live = {
-          ...live,
-          remaining: captured.remaining,
-          remaining_label: captured.remaining_label,
+        votePayload[d.delegation_id] = {
+          approve: Boolean(promptVotes[d.delegation_id]),
+          token: tok,
         };
       }
-
+      const captured = await api.settleBasket({
+        budget_id: budget.budget_id,
+        spend_token: token,
+        principal_id: "you",
+        skus: basket.map((i) => i.sku),
+        votes: votePayload,
+        card_number: "4111111111111111",
+      });
+      const n = captured.payment_ids?.length ?? (captured.ok ? basket.length : 0);
       const refreshed = await api.getBudget(budget.budget_id);
       if (refreshed) {
         setBudget((prev) => ({
@@ -202,7 +341,24 @@ export function Vault() {
       }
       refreshAudit(budget.budget_id);
       setBasketOpen(false);
-      setToast(paid > 0 ? `Payment done — ${paid} item${paid === 1 ? "" : "s"} captured.` : "Nothing was charged.");
+      if (captured.ok) {
+        const bill = saveBill({
+          budget_id: budget.budget_id,
+          items: basket,
+          remaining_label: captured.remaining_label,
+          payment_ref: captured.platform_ref || captured.checkout_id,
+          mode,
+        });
+        setBills(listBills());
+        setActiveBill(bill);
+        setReceiptOpen(true);
+        setBasket([]);
+      }
+      setToast(
+        captured.ok
+          ? `One payment for ${n} item${n === 1 ? "" : "s"}. ${captured.remaining_label} left.`
+          : captured.detail || "Nothing was charged.",
+      );
       window.setTimeout(() => setToast(null), 5000);
     } catch (e) {
       setToast(e instanceof Error ? e.message : "Payment failed");
@@ -221,15 +377,28 @@ export function Vault() {
             frozen={frozen}
             onToggleFreeze={() => setFrozen((f) => !f)}
             onModeChange={changeMode}
-            onOpenAudit={() => setAuditOpen(true)}
-            onResetSession={() => reset()}
+            onOpenAudit={() => {
+              if (budget) refreshAudit(budget.budget_id);
+              setAuditOpen(true);
+            }}
+            onOpenBills={() => {
+              setBills(listBills());
+              setBillsOpen(true);
+            }}
+            onResetSession={() => {
+              if (budget?.budget_id) clearShopMemory(budget.budget_id);
+              reset();
+              setBasket([]);
+              setChat([]);
+              bootstrap(mode, true);
+            }}
           />
         </div>
       </div>
 
-      <div className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-4 px-4 py-4 md:px-6">
-        <VaultHeader budget={budget} />
-        <WalletSetup
+      <div className="mx-auto flex w-full max-w-[1400px] flex-1 flex-col gap-4 px-4 py-4 md:px-6">
+        <VaultHeader
+          budget={budget}
           mode={mode}
           amount={amount}
           members={members}
@@ -237,20 +406,51 @@ export function Vault() {
           onAmount={setAmount}
           onMembers={setMembers}
           onK={setConsensusK}
-          onApply={() => bootstrap(mode, true)}
+          onApply={() => {
+            if (budget?.budget_id) clearShopMemory(budget.budget_id);
+            setBasket([]);
+            setChat([]);
+            bootstrap(mode, true);
+          }}
         />
-        <WalletCharts budget={budget} audit={auditEntries} />
 
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
-          <div className="min-h-[480px]">
-            <CatalogPanel
-              catalog={catalog}
-              busy={busy || frozen || loading || paying}
-              loading={loading}
-              onFillBasket={openBasket}
-            />
-          </div>
-          <div className="min-h-[400px]">
+        <div className="grid flex-1 gap-5 lg:grid-cols-[minmax(0,1fr)_19rem] lg:items-start">
+          <ShopChat
+            messages={chat}
+            busy={chatBusy}
+            disabled={frozen || loading || paying}
+            onSend={sendChat}
+          />
+          <OrderTicket
+            remainingPaise={budget?.remaining ?? 0}
+            basket={basket}
+            busy={paying}
+            onRemove={removeFromTicket}
+            onReview={() => {
+              setPurpose(chat.filter((m) => m.role === "user").at(-1)?.text || "Counter order");
+              setPromptVotes({});
+              setBasketOpen(true);
+            }}
+          />
+        </div>
+
+        <ProductShelf
+          catalog={catalog}
+          loading={loading}
+          busy={frozen || paying || chatBusy}
+          onPick={addFromShelf}
+        />
+
+        <button
+          type="button"
+          onClick={() => setDeskOpen((v) => !v)}
+          className="self-start text-xs text-blue-400/60 hover:text-blue-200"
+        >
+          {deskOpen ? "Hide wallet tools" : "Wallet, charts, and payment log"}
+        </button>
+        {deskOpen && (
+          <div className="space-y-4 pb-6">
+            <WalletCharts budget={budget} audit={auditEntries} />
             <AgentStream
               steps={steps}
               finalMessage={finalMessage}
@@ -261,14 +461,31 @@ export function Vault() {
               }}
             />
           </div>
-        </div>
+        )}
 
         <p className="pb-3 text-center text-xs text-blue-400/40">
-          Test cards: Razorpay 4111…1111 pays · 4000…0002 declines (offline)
+          Test pay: Mastercard 5267 3181 8797 5449 · any future date · any CVV
         </p>
       </div>
 
       {budget && <AuditDrawer open={auditOpen} onClose={() => setAuditOpen(false)} entries={auditEntries} />}
+
+      <BillsDrawer
+        open={billsOpen}
+        bills={bills}
+        onClose={() => setBillsOpen(false)}
+        onOpenBill={(bill) => {
+          setActiveBill(bill);
+          setBillsOpen(false);
+          setReceiptOpen(true);
+        }}
+      />
+
+      <BillReceipt
+        bill={activeBill}
+        open={receiptOpen}
+        onClose={() => setReceiptOpen(false)}
+      />
 
       <BasketModal
         open={basketOpen}
@@ -277,6 +494,13 @@ export function Vault() {
         catalog={catalog}
         remainingPaise={budget?.remaining ?? 0}
         busy={paying}
+        pool={
+          budget?.owner_type === "pool"
+            ? { consensusK: budget.consensus_k ?? 1, delegators: budget.delegators ?? [] }
+            : null
+        }
+        promptVotes={promptVotes}
+        onPromptVote={(id, approve) => setPromptVotes((prev) => ({ ...prev, [id]: approve }))}
         onClose={() => !paying && setBasketOpen(false)}
         onChange={setBasket}
         onApprove={approveAndPay}
@@ -313,6 +537,7 @@ function TopBar({
   onToggleFreeze,
   onModeChange,
   onOpenAudit,
+  onOpenBills,
   onResetSession,
 }: {
   mode: Mode;
@@ -320,6 +545,7 @@ function TopBar({
   onToggleFreeze: () => void;
   onModeChange: (m: Mode) => void;
   onOpenAudit: () => void;
+  onOpenBills: () => void;
   onResetSession: () => void;
 }) {
   return (
@@ -344,6 +570,9 @@ function TopBar({
         </div>
         <Button variant="ghost" icon={<RefreshCcw size={14} />} onClick={onResetSession}>
           Reset
+        </Button>
+        <Button variant="outline" icon={<Receipt size={14} />} onClick={onOpenBills}>
+          Bills
         </Button>
         <Button variant="outline" icon={<ScrollText size={14} />} onClick={onOpenAudit}>
           History

@@ -12,10 +12,10 @@ The design mirrors two mechanisms already emerging in production UPI payment inf
 
 | Problem statement | Where it shows up |
 |---|---|
-| Merchant transactable by an AI buyer E2E | Storefront + `/api/catalog` + vault propose/decide + checkout |
+| Merchant transactable by an AI buyer E2E | `/merchant` + `/api/catalog` + vault chat/ticket + `/api/basket/pay` |
 | Razorpay test-mode APIs | REST `POST /v1/orders`, Checkout.js, HMAC verify, `GET /v1/payments/:id`. Keys: `RAZORPAY_KEY_ID` / `SECRET` (`rzp_test_…`). |
 | Agent-readable catalog | SKU, INR paise, `merchant_id`, `complements`, `agent_blurb` |
-| Conversational in-app checkout | Shop intent box → hold → `/pay/:id` |
+| Conversational in-app checkout | Shop chat → counter ticket → one Checkout for the **basket total** |
 | Upsell / cross-sell | Scripted (and mock) planner prefers complements after a hit |
 | Every money action explainable, bounded, gated | [`guard.py`](src/boundedbuy/guard.py) + History drawer |
 | Audit trail | `GET /api/audit/:id` / `boundedbuy audit` |
@@ -34,12 +34,14 @@ Think of BoundedBuy as a **shopping helper with a purse**. You put a fixed amoun
 
 **How to use the website**
 
-1. Open `/` and read “In simple words”, or go straight to `/app`.
-2. Set how much is in the purse (Wallet settings).
-3. Type what you need → **Fill basket**.
-4. Check the list (minus / plus) → **Approve and pay**.
-5. If Razorpay test keys are in `.env`, the **Razorpay Checkout** window opens (use test card `4111 1111 1111 1111`). If not, the offline practice pay is used.
-6. Wait for “Payment done”. Open **History** for the record.
+1. Open `/app` (or `/` then **Open as AI buyer**).
+2. Set the purse on the **top wallet card** → **Save wallet**. Shared: edit each person’s limit and k.
+3. Talk in **Talk. I’ll fetch.** (e.g. “kitchen items” then “yes” / “all under my budget”), or tap the shelf.
+4. Check the **counter ticket** → **Review and pay** → **Approve and pay**.
+5. With `rzp_test_` keys, **one** Razorpay Checkout opens for the **full basket**. Card that works on this account: Mastercard `5267 3181 8797 5449` (any future date / CVV / OTP). Visa `4111…` is often declined.
+6. Remaining drops. Open **History**. Failed or dismissed Checkout **releases all holds**.
+
+**Live demo script (about 2 minutes):** [`docs/DEMO.md`](docs/DEMO.md).
 
 ```
 $ boundedbuy demo

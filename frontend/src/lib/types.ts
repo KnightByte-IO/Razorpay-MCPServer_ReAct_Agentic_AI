@@ -103,6 +103,9 @@ export interface RazorpayCheckoutPayload {
   order_id: string;
   theme?: { color: string };
   notes?: Record<string, string>;
+  prefill?: { name?: string; email?: string; contact?: string };
+  method?: Record<string, boolean>;
+  config?: Record<string, unknown>;
 }
 
 export interface PaymentIntent {
@@ -127,16 +130,22 @@ export interface PayConfirmResponse {
   platform_ref?: string;
   gateway_used?: "razorpay_test" | "offline";
   checkout?: RazorpayCheckoutPayload;
+  checkout_id?: string;
+  payment_ids?: string[];
 }
 
 export type AuditDecision = "approve" | "refuse";
 
 export interface AuditEntry {
   decision: AuditDecision;
+  action?: string;
+  actor?: string;
   cost: Paise;
   cost_label: string;
   reason: string;
   timestamp: number; // unix seconds, as storage.py writes it
+  remaining_after?: Paise | null;
+  remaining_label?: string | null;
 }
 
 /** A step the frontend assembles locally from a propose/decide round

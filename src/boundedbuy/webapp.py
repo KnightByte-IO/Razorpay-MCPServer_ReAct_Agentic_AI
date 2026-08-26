@@ -38,15 +38,18 @@ from urllib.parse import urlparse
 
 import os
 
-from ._env import load_dotenv
-from .agent import _execute_action, capture_or_release_payment, run_session
-from .catalog import CATALOG, catalog_public_dict
+from ._env import env_file_values, load_dotenv
+from .agent import (
+    _execute_action, capture_or_release_checkout, capture_or_release_payment, run_session,
+)
+from .catalog import BY_SKU, CATALOG, catalog_public_dict
+from .fill_basket import clamp_skus, fill_basket_rules, gemini_chat_is_weak, scripted_shop_turn
 from .guard import BudgetGuard, ProposedAction
 from .llm.base import Action, AgentState, FinalResponse, HistoryStep, Observation
 from .llm.scripted import ScriptedPolicy
 from .mcp.base import GatewayResult, PaymentGateway
 from .mcp.fake import FakeRazorpayMCP
-from .models import Budget, Delegation, VotePolicy, format_inr, rupees
+from .models import AuditEntry, Budget, Decision, Delegation, VotePolicy, format_inr, new_id, rupees
 from .storage import Storage
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -64,6 +67,35 @@ _CATEGORY_GOALS = {
 }
 
 
+def _note_audit(
+    storage: Storage,
+    *,
+    budget_id: str,
+    action: str,
+    reason: str,
+    cost: int = 0,
+    decision: Decision = Decision.APPROVE,
+    actor: str = "you",
+    txn_id: str | None = None,
+    extra: dict | None = None,
+) -> None:
+    """Append a wallet event (chat, fill, checkout open, hold, pay, cancel)."""
+    remaining = storage.get_budget(budget_id).remaining
+    payload = {"budget_id": budget_id, **(extra or {})}
+    storage.append_audit(AuditEntry(
+        entry_id=new_id("aud"),
+        txn_id=txn_id,
+        actor=actor,
+        action=action,
+        cost=cost,
+        remaining_after=remaining,
+        decision=decision,
+        reason=reason,
+        extra=payload,
+        budget_id=budget_id,
+    ))
+
+
 def _init_db(path: str) -> None:
     Storage(path).close()  # opens (and if missing, creates) the schema
 
@@ -78,8 +110,9 @@ class HybridGateway(PaymentGateway):
         self.real = None
         self.last_used = "offline"
         self.last_note = "no RAZORPAY_KEY_ID/RAZORPAY_KEY_SECRET configured"
-        key_id = os.environ.get("RAZORPAY_KEY_ID") or ""
-        key_secret = os.environ.get("RAZORPAY_KEY_SECRET") or ""
+        file_vals = env_file_values()
+        key_id = (file_vals.get("RAZORPAY_KEY_ID") or "").strip()
+        key_secret = (file_vals.get("RAZORPAY_KEY_SECRET") or "").strip()
         if key_id and key_secret:
             try:
                 from .mcp.razorpay_rest import RazorpayRestGateway
@@ -201,6 +234,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._pay_confirm(body)
         if path == "/api/pay/cancel":
             return self._pay_cancel(body)
+        if path == "/api/basket":
+            return self._fill_basket(body)
+        if path == "/api/chat":
+            return self._shop_chat(body)
+        if path == "/api/basket/pay":
+            return self._basket_pay(body)
+        if path == "/api/basket/confirm":
+            return self._basket_confirm(body)
+        if path == "/api/basket/cancel":
+            return self._basket_cancel(body)
+        if path == "/api/audit/note":
+            return self._audit_note(body)
         return self._json(404, {"error": "no such endpoint"})
 
     # ---------------------------------------------------------- create budgets
@@ -273,10 +318,48 @@ class Handler(BaseHTTPRequestHandler):
         try:
             entries = storage.audit_trail(budget_id)
             return self._json(200, [
-                {"decision": e.decision.value, "cost": e.cost, "cost_label": format_inr(e.cost),
-                 "reason": e.reason, "timestamp": e.timestamp}
+                {
+                    "decision": e.decision.value,
+                    "action": e.action,
+                    "actor": e.actor,
+                    "cost": e.cost,
+                    "cost_label": format_inr(e.cost),
+                    "reason": e.reason,
+                    "timestamp": e.timestamp,
+                    "remaining_after": e.remaining_after,
+                    "remaining_label": format_inr(e.remaining_after) if e.remaining_after is not None else None,
+                }
                 for e in entries
             ])
+        finally:
+            storage.close()
+
+    def _audit_note(self, body):
+        try:
+            budget_id = str(body["budget_id"])
+            spend_token = str(body.get("spend_token") or "")
+            action = (str(body.get("action") or "note").strip() or "note")[:40]
+            reason = (str(body.get("reason") or "").strip() or "noted")[:400]
+            cost = int(body.get("cost") or 0)
+            if cost < 0:
+                raise ValueError("cost must be >= 0")
+        except (KeyError, TypeError, ValueError) as exc:
+            return self._json(400, {"error": f"invalid request: {exc}"})
+        storage = Storage(self.db_path)
+        try:
+            if storage.get_budget(budget_id) is None:
+                return self._json(404, {"error": "unknown budget"})
+            if not storage.verify_spend_token(budget_id, spend_token):
+                return self._json(403, {"error": "invalid spend_token"})
+            _note_audit(
+                storage,
+                budget_id=budget_id,
+                action=action,
+                reason=reason,
+                cost=cost,
+                actor=(str(body.get("principal_id") or "you").strip() or "you")[:40],
+            )
+            return self._json(200, {"ok": True})
         finally:
             storage.close()
 
@@ -349,6 +432,147 @@ class Handler(BaseHTTPRequestHandler):
     # anyone who wants the one-call CLI-equivalent behavior; this pair is
     # what the "Try it live" page actually drives so a pool's delegators
     # can each click Approve/Refuse themselves.
+    def _fill_basket(self, body):
+        try:
+            budget_id = str(body["budget_id"])
+            spend_token = str(body.get("spend_token") or "")
+            goal = (str(body.get("goal") or body.get("goal_text") or "").strip())
+            category = (str(body.get("category") or "").strip() or None)
+            seed_sku = (str(body.get("seed_sku") or "").strip() or None)
+        except (KeyError, TypeError, ValueError) as exc:
+            return self._json(400, {"error": f"invalid request: {exc}"})
+        if not goal:
+            return self._json(400, {"error": "goal is required"})
+
+        storage = Storage(self.db_path)
+        try:
+            budget = storage.get_budget(budget_id)
+            if budget is None:
+                return self._json(404, {"error": "unknown budget"})
+            if not storage.verify_spend_token(budget_id, spend_token):
+                return self._json(403, {"error": "invalid spend_token"})
+
+            planner, thought, items = "scripted", "Filled from your request.", []
+            if os.environ.get("GEMINI_API_KEY"):
+                try:
+                    from .llm.gemini_client import GeminiPolicy
+                    skus, thought = GeminiPolicy().plan_basket(goal, budget.remaining, seed_sku)
+                    items = clamp_skus(skus, budget.remaining, seed_sku)
+                    planner = "gemini"
+                except Exception as exc:  # noqa: BLE001
+                    thought = _summarize_llm_error(exc)
+                    planner = "scripted_fallback"
+
+            if not items:
+                items = fill_basket_rules(budget.remaining, goal, category, seed_sku)
+                if planner == "gemini":
+                    planner = "scripted_fallback"
+                    thought = (thought or "") + " Model returned no valid SKUs; used the catalog rules."
+
+            names = ", ".join(i.name for i in items)[:180] or "(empty)"
+            total = sum(i.price for i in items)
+            _note_audit(
+                storage,
+                budget_id=budget_id,
+                action="fill_basket",
+                cost=total,
+                reason=f"Filled basket ({planner}): {goal[:120]} → {len(items)} item(s): {names}",
+                extra={"planner": planner, "skus": [i.sku for i in items]},
+            )
+
+            return self._json(200, {
+                "planner": planner,
+                "thought": thought,
+                "items": [catalog_public_dict(i) for i in items],
+            })
+        finally:
+            storage.close()
+
+    def _shop_chat(self, body):
+        try:
+            budget_id = str(body["budget_id"])
+            spend_token = str(body.get("spend_token") or "")
+            raw_msgs = body.get("messages") or []
+            current_skus = [str(s) for s in (body.get("current_skus") or [])]
+        except (KeyError, TypeError, ValueError) as exc:
+            return self._json(400, {"error": f"invalid request: {exc}"})
+        messages = []
+        for m in raw_msgs[-12:]:
+            role = "user" if str(m.get("role") or "") == "user" else "assistant"
+            text = str(m.get("text") or "").strip()[:2000]
+            if text:
+                messages.append({"role": role, "text": text})
+        if not messages or messages[-1]["role"] != "user":
+            return self._json(400, {"error": "send a user message"})
+
+        storage = Storage(self.db_path)
+        try:
+            budget = storage.get_budget(budget_id)
+            if budget is None:
+                return self._json(404, {"error": "unknown budget"})
+            if not storage.verify_spend_token(budget_id, spend_token):
+                return self._json(403, {"error": "invalid spend_token"})
+
+            planner, reply, items, place = "scripted", "", [], False
+            last = messages[-1]["text"]
+            used_gemini = False
+            if os.environ.get("GEMINI_API_KEY"):
+                try:
+                    from .llm.gemini_client import GeminiPolicy
+                    out = GeminiPolicy().shop_chat(messages, budget.remaining, current_skus)
+                    items = clamp_skus(out.get("skus") or [], budget.remaining)
+                    reply = str(out.get("reply") or "")
+                    place = bool(out.get("place_order")) and bool(items)
+                    planner = "gemini"
+                    used_gemini = True
+                except Exception as exc:  # noqa: BLE001
+                    reply = _summarize_llm_error(exc)
+                    planner = "scripted_fallback"
+
+            if (not used_gemini) or gemini_chat_is_weak(last, reply, items, current_skus):
+                reply, items, place = scripted_shop_turn(
+                    last, budget.remaining, current_skus, messages)
+                if used_gemini:
+                    planner = "scripted_fallback"
+
+            if place:
+                reply = (reply.rstrip() + " Open Approve and pay to finish — nothing is charged until then.")
+
+            try:
+                names = ", ".join(i.name for i in items)[:160] if items else ""
+                total = sum(i.price for i in items) if items else 0
+                user_snip = last[:100]
+                item_bit = (
+                    f"{len(items)} item(s) on ticket" + (f": {names}" if names else "")
+                    if items
+                    else "no items yet"
+                )
+                _note_audit(
+                    storage,
+                    budget_id=budget_id,
+                    action="shop_chat",
+                    cost=total,
+                    reason=f'Chat ({planner}): "{user_snip}" -> {item_bit}'
+                    + ("; ready to place order" if place else ""),
+                    extra={
+                        "planner": planner,
+                        "place_order": place,
+                        "skus": [i.sku for i in items],
+                        "reply": reply[:240],
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001
+                print(f"shop_chat audit failed: {exc}")
+
+            return self._json(200, {
+                "planner": planner,
+                "reply": reply,
+                "place_order": place,
+                "items": [catalog_public_dict(i) for i in items],
+            })
+        finally:
+            storage.close()
+
     def _propose(self, body):
         try:
             budget_id = str(body["budget_id"])
@@ -494,6 +718,135 @@ class Handler(BaseHTTPRequestHandler):
                 "remaining": budget.remaining,
                 "remaining_label": format_inr(budget.remaining),
             })
+        finally:
+            storage.close()
+
+    def _vote_callback(self, storage: Storage, votes: dict):
+        def vote_callback(delegation, proposed_action):
+            raw = votes.get(delegation.delegation_id)
+            approved = False
+            token = ""
+            if isinstance(raw, dict):
+                approved = bool(raw.get("approve"))
+                token = str(raw.get("token") or "")
+            elif raw is True:
+                return False
+            else:
+                return False
+            if not approved:
+                return False
+            return storage.verify_vote_token(delegation.delegation_id, token)
+        return vote_callback
+
+    def _basket_pay(self, body):
+        try:
+            budget_id = str(body["budget_id"])
+            spend_token = str(body.get("spend_token") or "")
+            principal_id = (str(body.get("principal_id") or "you").strip() or "you")[:40]
+            skus = body.get("skus") or []
+            if not isinstance(skus, list) or not skus:
+                raise ValueError("skus must be a non-empty list")
+            votes = body.get("votes") or {}
+            if not isinstance(votes, dict):
+                raise ValueError("votes must be an object")
+        except (KeyError, TypeError, ValueError) as exc:
+            return self._json(400, {"error": f"invalid request: {exc}"})
+
+        storage = Storage(self.db_path)
+        try:
+            if storage.get_budget(budget_id) is None:
+                return self._json(404, {"error": "unknown budget"})
+            if not storage.verify_spend_token(budget_id, spend_token):
+                return self._json(403, {"error": "invalid spend_token"})
+            guard = BudgetGuard(storage, vote_callback=self._vote_callback(storage, votes))
+            payment_ids = []
+            for raw_sku in skus:
+                sku = str(raw_sku)
+                item = BY_SKU.get(sku)
+                if item is None:
+                    continue
+                action = Action(
+                    tool_name="create_order",
+                    args={"sku": item.sku, "name": item.name},
+                    cost=item.price,
+                    thought="basket checkout",
+                )
+                obs = _execute_action(
+                    action=action, principal_id=principal_id, budget_id=budget_id,
+                    guard=guard, gateway=HybridGateway(), storage=storage,
+                    capture=False, spend_token=spend_token,
+                )
+                if obs.payment_id:
+                    payment_ids.append(obs.payment_id)
+            if not payment_ids:
+                budget = storage.get_budget(budget_id)
+                return self._json(400, {
+                    "error": "No items could be held under this wallet.",
+                    "remaining": budget.remaining,
+                    "remaining_label": format_inr(budget.remaining),
+                })
+            checkout_id = new_id("chk")
+            storage.tag_checkout(payment_ids, checkout_id)
+            payments = storage.payments_for_checkout(checkout_id)
+            result = capture_or_release_checkout(
+                storage=storage, gateway=HybridGateway(), payments=payments,
+                card_number=str(body.get("card_number") or ""),
+                principal_id=principal_id,
+            )
+            return self._json(200, {
+                "payment_id": payment_ids[0],
+                **result,
+            })
+        finally:
+            storage.close()
+
+    def _basket_confirm(self, body):
+        try:
+            checkout_id = str(body["checkout_id"])
+            spend_token = str(body.get("spend_token") or "")
+            principal_id = (str(body.get("principal_id") or "you").strip() or "you")[:40]
+        except (KeyError, TypeError, ValueError) as exc:
+            return self._json(400, {"error": f"invalid request: {exc}"})
+        storage = Storage(self.db_path)
+        try:
+            payments = storage.payments_for_checkout(checkout_id)
+            if not payments:
+                return self._json(404, {"error": "unknown checkout"})
+            stored, given = str(payments[0]["spend_token"]), spend_token
+            if not stored or not given or len(stored) != len(given) or not hmac.compare_digest(stored, given):
+                return self._json(403, {"error": "invalid spend_token"})
+            result = capture_or_release_checkout(
+                storage=storage, gateway=HybridGateway(), payments=payments,
+                card_number=str(body.get("card_number") or ""),
+                principal_id=principal_id,
+                razorpay_payment_id=str(body.get("razorpay_payment_id") or ""),
+                razorpay_order_id=str(body.get("razorpay_order_id") or ""),
+                razorpay_signature=str(body.get("razorpay_signature") or ""),
+            )
+            return self._json(200, {"payment_id": payments[0]["payment_id"], **result})
+        finally:
+            storage.close()
+
+    def _basket_cancel(self, body):
+        try:
+            checkout_id = str(body["checkout_id"])
+            spend_token = str(body.get("spend_token") or "")
+            principal_id = (str(body.get("principal_id") or "you").strip() or "you")[:40]
+        except (KeyError, TypeError, ValueError) as exc:
+            return self._json(400, {"error": f"invalid request: {exc}"})
+        storage = Storage(self.db_path)
+        try:
+            payments = storage.payments_for_checkout(checkout_id)
+            if not payments:
+                return self._json(404, {"error": "unknown checkout"})
+            stored, given = str(payments[0]["spend_token"]), spend_token
+            if not stored or not given or len(stored) != len(given) or not hmac.compare_digest(stored, given):
+                return self._json(403, {"error": "invalid spend_token"})
+            result = capture_or_release_checkout(
+                storage=storage, gateway=HybridGateway(), payments=payments,
+                principal_id=principal_id, cancel=True,
+            )
+            return self._json(200, {"payment_id": payments[0]["payment_id"], **result})
         finally:
             storage.close()
 
@@ -677,6 +1030,13 @@ def serve(host: str = "127.0.0.1", port: int = DEFAULT_PORT, db_path: str = DEFA
     Handler.db_path = db_path
     httpd = ThreadingHTTPServer((host, port), Handler)
     print(f"BoundedBuy is running at http://{host}:{port}")
+    keys = env_file_values()
+    kid = (keys.get("RAZORPAY_KEY_ID") or "").strip()
+    secret = (keys.get("RAZORPAY_KEY_SECRET") or "").strip()
+    if kid:
+        print(f"Razorpay test key from .env: {kid} (secret length {len(secret)})")
+    else:
+        print("Razorpay: no RAZORPAY_KEY_ID in .env (offline simulator).")
     print(f"Every budget you create and every purchase you run is real -- persisted to {db_path}.")
     print("Press Ctrl+C to stop.")
     try:

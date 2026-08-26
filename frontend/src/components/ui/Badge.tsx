@@ -4,11 +4,11 @@ import { cn } from "../../lib/utils";
 type Tone = "approve" | "refuse" | "pending" | "neutral" | "info";
 
 const TONE_STYLES: Record<Tone, string> = {
-  approve: "bg-blue-500/15 text-blue-200 border-blue-400/30",
-  refuse: "bg-blue-950 text-blue-300 border-blue-800",
-  pending: "bg-sky-500/15 text-sky-200 border-sky-400/30",
+  approve: "bg-emerald-500/15 text-emerald-200 border-emerald-400/40",
+  refuse: "bg-rose-500/15 text-rose-200 border-rose-400/40",
+  pending: "bg-amber-500/15 text-amber-200 border-amber-400/40",
   neutral: "bg-blue-500/10 text-blue-300 border-blue-400/20",
-  info: "bg-blue-500/10 text-blue-100 border-blue-400/20",
+  info: "bg-sky-500/15 text-sky-200 border-sky-400/35",
 };
 
 export function Badge({
@@ -41,11 +41,11 @@ export function Badge({
  * behind it; `pulse` adds the expanding-ring animation for "still
  * waiting on this" states. */
 const DOT_TONE: Record<Tone, string> = {
-  approve: "bg-blue-400",
-  refuse: "bg-blue-800",
-  pending: "bg-sky-300",
+  approve: "bg-emerald-400",
+  refuse: "bg-rose-400",
+  pending: "bg-amber-300",
   neutral: "bg-blue-500/40",
-  info: "bg-blue-300",
+  info: "bg-sky-300",
 };
 
 export function StatusDot({ tone = "neutral", pulse = false, className }: { tone?: Tone; pulse?: boolean; className?: string }) {

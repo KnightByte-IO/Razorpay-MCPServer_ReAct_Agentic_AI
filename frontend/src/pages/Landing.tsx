@@ -72,9 +72,8 @@ function Hero() {
         <span className="block text-blue-300/50">You say what you need. It cannot spend more than you allow.</span>
       </motion.h1>
       <p className="mt-6 max-w-xl text-lg leading-relaxed text-blue-200/70">
-        You write a short description of what you want to buy. A helper fills a shopping list that
-        fits your remaining money. You add or remove items, then approve. Payment is done for you,
-        and you get a message when it is finished. This is practice money only — not a real bank charge.
+        You talk to the helper, or tap the shelf. A ticket fills with items that still fit the purse.
+        You approve once; Razorpay test Checkout charges the whole list together. Practice money only.
       </p>
       <div className="mt-8 flex flex-wrap gap-3">
         <Link

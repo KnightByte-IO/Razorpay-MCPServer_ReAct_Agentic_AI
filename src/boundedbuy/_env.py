@@ -21,21 +21,70 @@ doesn't need real credentials works fine without one.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import os
 
 
-def load_dotenv(path: str = ".env") -> None:
-    if not os.path.exists(path):
-        return
-    with open(path, "r", encoding="utf-8") as f:
+def _parse_env_file(env_file: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    with env_file.open("r", encoding="utf-8-sig") as f:
         for raw_line in f:
-            line = raw_line.strip()
+            line = raw_line.strip().lstrip("\ufeff")
             if not line or line.startswith("#") or "=" not in line:
                 continue
             key, _, value = line.partition("=")
             key = key.strip()
-            value = value.strip()
+            value = value.strip().strip("\r")
             if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
                 value = value[1:-1]
             if key:
-                os.environ.setdefault(key, value)
+                out[key] = value
+    return out
+
+
+def _env_candidates() -> list[Path]:
+    """Prefer the project `.env` (cwd walking up), not a leftover User env var."""
+    seen: set[Path] = set()
+    out: list[Path] = []
+
+    def add(path: Path) -> None:
+        try:
+            resolved = path.resolve()
+        except OSError:
+            return
+        if resolved in seen:
+            return
+        seen.add(resolved)
+        out.append(resolved)
+
+    cwd = Path.cwd()
+    for folder in [cwd, *cwd.parents]:
+        add(folder / ".env")
+        if folder.name.lower() == "users" or folder.parent == folder:
+            break
+    try:
+        add(Path(__file__).resolve().parents[2] / ".env")
+    except IndexError:
+        pass
+    return out
+
+
+def load_dotenv(path: str = ".env") -> None:
+    """Load KEY=VALUE from `.env` into os.environ (file wins)."""
+    for candidate in [Path(path), *_env_candidates()]:
+        if candidate.is_file():
+            for key, value in _parse_env_file(candidate).items():
+                os.environ[key] = value
+            return
+
+
+def env_file_values() -> dict[str, str]:
+    """Parse project `.env` only (ignores stale Windows RAZORPAY_* vars)."""
+    for candidate in _env_candidates():
+        if candidate.is_file():
+            parsed = _parse_env_file(candidate)
+            if parsed.get("RAZORPAY_KEY_ID") or parsed.get("GEMINI_API_KEY"):
+                return parsed
+    return {}
+

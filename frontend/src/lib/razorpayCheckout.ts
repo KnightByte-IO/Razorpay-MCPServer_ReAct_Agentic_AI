@@ -7,6 +7,9 @@ export type RazorpayCheckoutOptions = {
   order_id: string;
   theme?: { color: string };
   notes?: Record<string, string>;
+  prefill?: { name?: string; email?: string; contact?: string };
+  method?: Record<string, boolean>;
+  config?: Record<string, unknown>;
 };
 
 export type RazorpaySuccess = {
@@ -54,12 +57,9 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions): Pr
         ondismiss: () => reject(new Error("Checkout closed")),
       },
     });
-    rzp.on("payment.failed", (resp: unknown) => {
-      const msg = typeof resp === "object" && resp && "error" in resp
-        ? JSON.stringify((resp as { error: unknown }).error)
-        : "Razorpay payment failed";
-      reject(new Error(msg));
-    });
+    // Do not reject on payment.failed: Checkout lets the user retry Netbanking
+    // after a card/3DS error. Rejecting here cancelled the basket while the
+    // modal was still open, so every retry showed Authentication failed.
     rzp.open();
   });
 }

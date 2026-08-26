@@ -136,10 +136,12 @@ def _execute_action(*, action: Action, principal_id: str, budget_id: str,
         )
         storage.append_audit(AuditEntry(
             entry_id=new_id("aud"), txn_id=txn.txn_id, actor=principal_id,
-            action=f"{action.tool_name}({action.args})", cost=action.cost,
+            action="hold", cost=action.cost,
             remaining_after=guard_decision.remaining_after, decision=Decision.APPROVE,
             reason=f"{guard_decision.reason}; awaiting checkout",
-            extra={"budget_id": budget_id, "payment_id": payment_id}, budget_id=budget_id,
+            extra={"budget_id": budget_id, "payment_id": payment_id,
+                   "sku": action.args.get("sku"), "name": action.args.get("name")},
+            budget_id=budget_id,
         ))
         return Observation(approved_by_guard=True, guard_reason=guard_decision.reason,
                             gateway_ok=None, gateway_detail="requires_payment",
@@ -234,6 +236,8 @@ def capture_or_release_payment(*, storage: Storage, gateway: PaymentGateway,
 
     if rest is not None:
         order_id = payment.get("razorpay_order_id") or ""
+        if order_id and not rest.order_reachable(order_id):
+            order_id = ""
         if not order_id:
             created = rest.create_order(
                 cost, notes={"txn_id": txn_id, "payment_id": payment["payment_id"],
@@ -245,6 +249,14 @@ def capture_or_release_payment(*, storage: Storage, gateway: PaymentGateway,
             order_id = created.platform_ref
             storage.set_payment_razorpay_order(payment["payment_id"], order_id)
         remaining = storage.get_budget(budget_id).remaining
+        storage.append_audit(AuditEntry(
+            entry_id=new_id("aud"), txn_id=txn_id, actor=principal_id,
+            action="checkout_open", cost=cost, remaining_after=remaining,
+            decision=Decision.APPROVE,
+            reason=f"Razorpay Checkout opened for {payment.get('name') or payment.get('sku') or 'item'}",
+            extra={"budget_id": budget_id, "payment_id": payment["payment_id"], "order_id": order_id},
+            budget_id=budget_id,
+        ))
         return {
             "ok": False,
             "status": "needs_checkout",
@@ -282,6 +294,157 @@ def capture_or_release_payment(*, storage: Storage, gateway: PaymentGateway,
     return {"ok": True, "status": "captured", "detail": gw.detail, "platform_ref": gw.platform_ref,
             "gateway_used": "offline",
             "remaining": remaining, "remaining_label": format_inr(remaining)}
+
+
+def capture_or_release_checkout(*, storage: Storage, gateway: PaymentGateway,
+                                 payments: list[dict], card_number: str = "",
+                                 principal_id: str = "you",
+                                 razorpay_payment_id: str = "", razorpay_order_id: str = "",
+                                 razorpay_signature: str = "", cancel: bool = False) -> dict:
+    """One Razorpay order (or one offline capture) for the sum of held SKUs."""
+    held = [p for p in payments if p.get("status") == "requires_payment"]
+    if not held:
+        return {"ok": False, "status": "failed", "detail": "No held items to charge.",
+                "remaining": 0, "remaining_label": format_inr(0)}
+    budget_id = held[0]["budget_id"]
+    checkout_id = held[0].get("checkout_id") or ""
+    total = sum(int(p["cost"]) for p in held)
+    names = ", ".join(str(p.get("name") or p.get("sku") or "") for p in held)[:200]
+    rest = _rest_gateway(gateway)
+
+    def _fail_all(status: str, detail: str, reason: str) -> dict:
+        for payment in held:
+            if payment.get("status") != "requires_payment":
+                continue
+            _release_hold(storage, budget_id, payment["cost"], payment.get("payer_delegation_id"))
+            storage.update_transaction_status(payment["txn_id"], TxnStatus.FAILED)
+            storage.update_payment_status(payment["payment_id"], status)
+            remaining = storage.get_budget(budget_id).remaining
+            storage.append_audit(AuditEntry(
+                entry_id=new_id("aud"), txn_id=payment["txn_id"], actor=principal_id,
+                action="checkout", cost=payment["cost"], remaining_after=remaining,
+                decision=Decision.REFUSE, reason=reason,
+                extra={"budget_id": budget_id, "payment_id": payment["payment_id"],
+                       "checkout_id": checkout_id},
+                budget_id=budget_id,
+            ))
+            payment["status"] = status
+        remaining = storage.get_budget(budget_id).remaining
+        return {"ok": False, "status": status, "detail": detail,
+                "checkout_id": checkout_id,
+                "payment_ids": [p["payment_id"] for p in held],
+                "remaining": remaining, "remaining_label": format_inr(remaining)}
+
+    if cancel:
+        return _fail_all("cancelled", "Checkout closed; all holds released.",
+                         "Basket checkout dismissed; authorizations released")
+
+    if rest is not None and razorpay_payment_id and razorpay_signature:
+        order_id = razorpay_order_id or held[0].get("razorpay_order_id") or ""
+        if not rest.verify_signature(order_id, razorpay_payment_id, razorpay_signature):
+            return _fail_all("failed", "Razorpay signature mismatch.",
+                             "Razorpay basket signature invalid; authorizations released")
+        fetched = rest.fetch_payment(razorpay_payment_id)
+        if not fetched.ok:
+            return _fail_all("failed", fetched.detail,
+                             f"Razorpay payment not captured ({fetched.status}); authorizations released")
+        for payment in held:
+            storage.update_transaction_status(
+                payment["txn_id"], TxnStatus.EXECUTED, platform_ref=razorpay_payment_id)
+            storage.update_payment_status(payment["payment_id"], "captured")
+            remaining = storage.get_budget(budget_id).remaining
+            storage.append_audit(AuditEntry(
+                entry_id=new_id("aud"), txn_id=payment["txn_id"], actor=principal_id,
+                action="checkout", cost=payment["cost"], remaining_after=remaining,
+                decision=Decision.APPROVE,
+                reason=f"Basket Razorpay captured {razorpay_payment_id} (share of {format_inr(total)})",
+                extra={"budget_id": budget_id, "payment_id": payment["payment_id"],
+                       "checkout_id": checkout_id, "razorpay_payment_id": razorpay_payment_id},
+                budget_id=budget_id,
+            ))
+        remaining = storage.get_budget(budget_id).remaining
+        return {
+            "ok": True, "status": "captured", "detail": fetched.detail,
+            "platform_ref": razorpay_payment_id, "gateway_used": "razorpay_test",
+            "checkout_id": checkout_id,
+            "payment_ids": [p["payment_id"] for p in held],
+            "remaining": remaining, "remaining_label": format_inr(remaining),
+        }
+
+    if rest is not None:
+        order_id = held[0].get("razorpay_order_id") or ""
+        if order_id and not rest.order_reachable(order_id):
+            order_id = ""
+        if not order_id:
+            created = rest.create_order(
+                total,
+                notes={"checkout_id": checkout_id, "n_items": str(len(held)), "skus": ",".join(
+                    str(p.get("sku") or "") for p in held)[:200]},
+            )
+            if not created.ok or not created.platform_ref:
+                return _fail_all("failed", created.detail,
+                                 f"Razorpay basket order failed: {created.detail}; authorizations released")
+            order_id = created.platform_ref
+            for payment in held:
+                storage.set_payment_razorpay_order(payment["payment_id"], order_id)
+        remaining = storage.get_budget(budget_id).remaining
+        storage.append_audit(AuditEntry(
+            entry_id=new_id("aud"), txn_id=held[0]["txn_id"], actor=principal_id,
+            action="checkout_open", cost=total, remaining_after=remaining,
+            decision=Decision.APPROVE,
+            reason=f"Razorpay Checkout opened for {len(held)} item(s) · {names}",
+            extra={"budget_id": budget_id, "checkout_id": checkout_id,
+                   "order_id": order_id, "payment_ids": [p["payment_id"] for p in held]},
+            budget_id=budget_id,
+        ))
+        return {
+            "ok": False,
+            "status": "needs_checkout",
+            "detail": "Open Razorpay Checkout once for the full basket total.",
+            "platform_ref": order_id,
+            "gateway_used": "razorpay_test",
+            "checkout_id": checkout_id,
+            "payment_ids": [p["payment_id"] for p in held],
+            "checkout": rest.checkout_payload(
+                order_id=order_id, amount=total, name="basket",
+                description=f"{len(held)} items · {names}",
+                payment_id=checkout_id or held[0]["payment_id"],
+            ),
+            "remaining": remaining,
+            "remaining_label": format_inr(remaining),
+        }
+
+    digits = "".join(ch for ch in card_number if ch.isdigit())
+    declined = digits.startswith("4000000000000002") or digits == "4000000000000002"
+    if declined:
+        return _fail_all("declined", "Card declined (test PAN 4000…0002).",
+                         "pseudo-acquirer declined basket; authorizations released")
+
+    gw = gateway.create_order(total, notes={"checkout_id": checkout_id, "n_items": str(len(held))})
+    if not gw.ok:
+        return _fail_all("failed", gw.detail, f"gateway FAILED: {gw.detail}; authorizations released")
+
+    for payment in held:
+        storage.update_transaction_status(payment["txn_id"], TxnStatus.EXECUTED, platform_ref=gw.platform_ref)
+        storage.update_payment_status(payment["payment_id"], "captured")
+        remaining = storage.get_budget(budget_id).remaining
+        storage.append_audit(AuditEntry(
+            entry_id=new_id("aud"), txn_id=payment["txn_id"], actor=principal_id,
+            action="checkout", cost=payment["cost"], remaining_after=remaining,
+            decision=Decision.APPROVE,
+            reason=f"offline basket captured {format_inr(total)}; {gw.detail}",
+            extra={"budget_id": budget_id, "payment_id": payment["payment_id"],
+                   "checkout_id": checkout_id},
+            budget_id=budget_id,
+        ))
+    remaining = storage.get_budget(budget_id).remaining
+    return {
+        "ok": True, "status": "captured", "detail": gw.detail, "platform_ref": gw.platform_ref,
+        "gateway_used": "offline",
+        "checkout_id": checkout_id,
+        "payment_ids": [p["payment_id"] for p in held],
+        "remaining": remaining, "remaining_label": format_inr(remaining),
+    }
 
 
 def _release_hold(storage: Storage, budget_id: str, cost: int, payer_delegation_id: str | None) -> None:

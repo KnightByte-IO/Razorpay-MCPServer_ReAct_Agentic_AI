@@ -38,7 +38,7 @@ const store = new Map<string, MockBudgetState>();
 const proposals = new Map<string, { budgetId: string; sku: string; name: string; thought: string; cost: number; consumed: boolean }>();
 const payments = new Map<string, {
   payment_id: string; budgetId: string; sku: string; name: string; cost: number;
-  status: string; spend_token: string; payerId?: string;
+  status: string; spend_token: string; payerId?: string; checkout_id?: string;
 }>();
 
 function rupees(amount: number): number {
@@ -111,6 +111,29 @@ export function getBudget(budgetId: string): Budget | null {
 
 export function getAudit(budgetId: string): AuditEntry[] {
   return store.get(budgetId)?.auditLog ?? [];
+}
+
+export function noteAudit(body: {
+  budget_id: string;
+  spend_token: string;
+  action: string;
+  reason: string;
+  cost?: number;
+}): void {
+  const budget = store.get(body.budget_id);
+  if (!budget) return;
+  if (body.spend_token && budget.spend_token && body.spend_token !== budget.spend_token) return;
+  const cost = body.cost ?? 0;
+  budget.auditLog.unshift({
+    decision: "approve",
+    action: body.action,
+    cost,
+    cost_label: fmtInr(cost),
+    reason: body.reason,
+    timestamp: Date.now() / 1000,
+    remaining_after: budget.remaining,
+    remaining_label: fmtInr(budget.remaining),
+  });
 }
 
 /** Same greedy planner ScriptedPolicy.decide() runs server-side: pick
@@ -369,5 +392,154 @@ export function confirmPay(body: {
     detail: "test authorization captured",
     remaining: budget.remaining, remaining_label: budget.remaining_label,
     platform_ref: `pay_${Math.random().toString(36).slice(2, 10)}`,
+  };
+}
+
+function releaseHeld(p: { payment_id: string; budgetId: string; cost: number; payerId?: string; status: string }, reason: string) {
+  const budget = store.get(p.budgetId);
+  if (!budget || p.status !== "requires_payment") return;
+  budget.remaining += p.cost;
+  budget.remaining_label = fmtInr(budget.remaining);
+  if (p.payerId && budget.delegators) {
+    const d = budget.delegators.find((x) => x.delegation_id === p.payerId);
+    if (d) {
+      d.sub_spent -= p.cost;
+      d.headroom += p.cost;
+      d.headroom_label = fmtInr(d.headroom);
+    }
+  }
+  p.status = "cancelled";
+  budget.auditLog.unshift({
+    decision: "refuse", cost: p.cost, cost_label: fmtInr(p.cost),
+    reason, timestamp: Date.now() / 1000,
+  });
+}
+
+export function payBasket(body: {
+  budget_id: string;
+  spend_token: string;
+  principal_id: string;
+  skus: string[];
+  votes?: Record<string, { approve: boolean; token: string }>;
+  card_number?: string;
+}) {
+  const budget = store.get(body.budget_id);
+  if (!budget) throw new Error("unknown budget");
+  if (body.spend_token && budget.spend_token && body.spend_token !== budget.spend_token) {
+    throw new Error("invalid spend_token");
+  }
+  const held: string[] = [];
+  for (const sku of body.skus) {
+    const item = MOCK_CATALOG.find((i) => i.sku === sku);
+    if (!item) continue;
+    const fakeReq: DecideRequest = {
+      budget_id: body.budget_id,
+      spend_token: body.spend_token,
+      proposal_id: "",
+      principal_id: body.principal_id,
+      votes: body.votes ?? {},
+    };
+    const proposalId = nextId("prp");
+    proposals.set(proposalId, {
+      budgetId: body.budget_id,
+      sku: item.sku,
+      name: item.name,
+      thought: "basket",
+      cost: item.price,
+      consumed: false,
+    });
+    fakeReq.proposal_id = proposalId;
+    const decision = decide(fakeReq);
+    if (decision.payment_id) held.push(decision.payment_id);
+  }
+  if (held.length === 0) throw new Error("No items could be held under this wallet.");
+  const checkoutId = nextId("chk");
+  for (const pid of held) {
+    const p = payments.get(pid);
+    if (p) p.checkout_id = checkoutId;
+  }
+  const digits = (body.card_number ?? "").replace(/\D/g, "");
+  if (digits.startsWith("4000000000000002")) {
+    for (const pid of held) {
+      const p = payments.get(pid);
+      if (p) releaseHeld(p, "pseudo-acquirer declined basket; authorizations released");
+    }
+    return {
+      payment_id: held[0],
+      ok: false,
+      status: "declined",
+      detail: "Card declined (test PAN 4000…0002).",
+      checkout_id: checkoutId,
+      payment_ids: held,
+      remaining: budget.remaining,
+      remaining_label: budget.remaining_label,
+    };
+  }
+  for (const pid of held) {
+    const p = payments.get(pid);
+    if (!p || p.status !== "requires_payment") continue;
+    p.status = "captured";
+    budget.auditLog.unshift({
+      decision: "approve", cost: p.cost, cost_label: fmtInr(p.cost),
+      reason: "offline basket captured",
+      timestamp: Date.now() / 1000,
+    });
+  }
+  return {
+    payment_id: held[0],
+    ok: true,
+    status: "captured",
+    detail: "test authorization captured",
+    checkout_id: checkoutId,
+    payment_ids: held,
+    remaining: budget.remaining,
+    remaining_label: budget.remaining_label,
+    platform_ref: `pay_${Math.random().toString(36).slice(2, 10)}`,
+    gateway_used: "offline" as const,
+  };
+}
+
+export function confirmBasket(body: { checkout_id: string; spend_token: string; principal_id: string }) {
+  const group = [...payments.values()].filter((p) => p.checkout_id === body.checkout_id);
+  if (group.length === 0) throw new Error("unknown checkout");
+  if (body.spend_token && group[0].spend_token && body.spend_token !== group[0].spend_token) {
+    throw new Error("invalid spend_token");
+  }
+  const budget = store.get(group[0].budgetId);
+  if (!budget) throw new Error("unknown budget");
+  const already = group.every((p) => p.status === "captured");
+  return {
+    payment_id: group[0].payment_id,
+    ok: already,
+    status: already ? "captured" : group[0].status,
+    detail: already ? "already captured" : "checkout incomplete",
+    checkout_id: body.checkout_id,
+    payment_ids: group.map((p) => p.payment_id),
+    remaining: budget.remaining,
+    remaining_label: budget.remaining_label,
+  };
+}
+
+export function cancelBasket(body: { checkout_id: string; spend_token: string; principal_id: string }) {
+  const group = [...payments.values()].filter((p) => p.checkout_id === body.checkout_id);
+  if (group.length === 0) throw new Error("unknown checkout");
+  if (body.spend_token && group[0].spend_token && body.spend_token !== group[0].spend_token) {
+    throw new Error("invalid spend_token");
+  }
+  for (const p of group) {
+    if (p.status === "requires_payment") {
+      releaseHeld(p, "Basket checkout dismissed; authorizations released");
+    }
+  }
+  const budget = store.get(group[0].budgetId)!;
+  return {
+    payment_id: group[0].payment_id,
+    ok: false,
+    status: "cancelled",
+    detail: "Checkout closed; all holds released.",
+    checkout_id: body.checkout_id,
+    payment_ids: group.map((p) => p.payment_id),
+    remaining: budget.remaining,
+    remaining_label: budget.remaining_label,
   };
 }

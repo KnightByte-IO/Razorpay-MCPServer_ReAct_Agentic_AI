@@ -249,6 +249,53 @@ class ProposeDecideTests(WebappTestCase):
         self.assertEqual(cfg["mode"], "offline")
         self.assertIsNone(cfg["key_id"])
 
+    def test_basket_endpoint_uses_scripted_fill_without_gemini(self):
+        budget = self.make_single_budget(amount=5000)
+        _, body = self.call("POST", "/api/basket", {
+            "budget_id": budget["budget_id"],
+            "spend_token": budget["spend_token"],
+            "goal": "3 kitchen and 2 electronics",
+        }, 200)
+        self.assertEqual(body["planner"], "scripted")
+        cats = [i["category"] for i in body["items"]]
+        self.assertEqual(cats.count("kitchen"), 3)
+        self.assertEqual(cats.count("electronics"), 2)
+
+    def test_basket_pay_captures_all_skus_once(self):
+        budget = self.make_single_budget(amount=5000)
+        _, paid = self.call("POST", "/api/basket/pay", {
+            "budget_id": budget["budget_id"],
+            "spend_token": budget["spend_token"],
+            "principal_id": "you",
+            "skus": ["KIT-001", "KIT-003"],
+        }, 200)
+        self.assertTrue(paid["ok"])
+        self.assertEqual(paid["status"], "captured")
+        self.assertEqual(len(paid["payment_ids"]), 2)
+        self.assertEqual(paid["remaining"], 5000 * 100 - 1899 * 100 - 499 * 100)
+
+    def test_chat_scripted_does_not_charge_until_confirm(self):
+        budget = self.make_single_budget(amount=5000)
+        _, first = self.call("POST", "/api/chat", {
+            "budget_id": budget["budget_id"],
+            "spend_token": budget["spend_token"],
+            "messages": [{"role": "user", "text": "3 kitchen items"}],
+            "current_skus": [],
+        }, 200)
+        self.assertFalse(first["place_order"])
+        self.assertGreater(len(first["items"]), 0)
+        _, second = self.call("POST", "/api/chat", {
+            "budget_id": budget["budget_id"],
+            "spend_token": budget["spend_token"],
+            "messages": [
+                {"role": "user", "text": "3 kitchen items"},
+                {"role": "assistant", "text": first["reply"]},
+                {"role": "user", "text": "place order"},
+            ],
+            "current_skus": [i["sku"] for i in first["items"]],
+        }, 200)
+        self.assertTrue(second["place_order"])
+
     def test_refused_action_reports_no_gateway_used(self):
         """A refusal never reaches the gateway at all (agent.py's Budget
         Guard ordering) -- gateway_used must be null, not "offline", so a
@@ -307,6 +354,26 @@ class HumanVoteTests(WebappTestCase):
         _, decision = self.decide_ok(pool, proposal, votes=self.carol_vote(pool, True), principal="bob")
         self.assertTrue(decision["approved"])
         self.assertTrue(decision["payment_required"])
+
+    def test_basket_pay_needs_prompt_vote(self):
+        pool = self.make_pool()
+        sku = "STA-004"
+        _, blocked = self.call("POST", "/api/basket/pay", {
+            "budget_id": pool["budget_id"],
+            "spend_token": pool["spend_token"],
+            "principal_id": "bob",
+            "skus": [sku],
+            "votes": {},
+        }, 400)
+        self.assertIn("held", blocked["error"].lower())
+        _, paid = self.call("POST", "/api/basket/pay", {
+            "budget_id": pool["budget_id"],
+            "spend_token": pool["spend_token"],
+            "principal_id": "bob",
+            "skus": [sku],
+            "votes": self.carol_vote(pool, True),
+        }, 200)
+        self.assertTrue(paid["ok"])
 
     def test_checkout_decline_releases_hold(self):
         _, budget = self.call("POST", "/api/budget/single", {"principal": "alice", "amount": 2000}, 200)

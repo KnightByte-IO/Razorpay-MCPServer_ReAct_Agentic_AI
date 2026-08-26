@@ -94,7 +94,8 @@ CREATE TABLE IF NOT EXISTS payment_intents (
     payer_delegation_id TEXT,
     status         TEXT NOT NULL,
     created_at     REAL NOT NULL,
-    razorpay_order_id TEXT
+    razorpay_order_id TEXT,
+    checkout_id TEXT
 );
 CREATE TABLE IF NOT EXISTS proposals (
     proposal_id  TEXT PRIMARY KEY,
@@ -107,7 +108,6 @@ CREATE TABLE IF NOT EXISTS proposals (
     created_at   REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_audit_txn ON audit_log(txn_id);
-CREATE INDEX IF NOT EXISTS idx_audit_budget ON audit_log(budget_id);
 CREATE INDEX IF NOT EXISTS idx_delegations_budget ON delegations(budget_id);
 CREATE INDEX IF NOT EXISTS idx_txn_budget ON transactions(budget_id);
 CREATE INDEX IF NOT EXISTS idx_proposals_budget ON proposals(budget_id);
@@ -145,6 +145,10 @@ class Storage:
         pay_cols = {r[1] for r in self.conn.execute("PRAGMA table_info(payment_intents)")}
         if "razorpay_order_id" not in pay_cols:
             self.conn.execute("ALTER TABLE payment_intents ADD COLUMN razorpay_order_id TEXT")
+        if "checkout_id" not in pay_cols:
+            self.conn.execute("ALTER TABLE payment_intents ADD COLUMN checkout_id TEXT")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_budget ON audit_log(budget_id)")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_pay_checkout ON payment_intents(checkout_id)")
 
     def close(self) -> None:
         self.conn.close()
@@ -389,7 +393,7 @@ class Storage:
     def get_payment_intent(self, payment_id: str) -> Optional[dict]:
         row = self.conn.execute(
             "SELECT payment_id, txn_id, budget_id, spend_token, sku, name, cost, "
-            "payer_delegation_id, status, razorpay_order_id FROM payment_intents WHERE payment_id = ?",
+            "payer_delegation_id, status, razorpay_order_id, checkout_id FROM payment_intents WHERE payment_id = ?",
             (payment_id,),
         ).fetchone()
         if row is None:
@@ -397,8 +401,29 @@ class Storage:
         return {
             "payment_id": row[0], "txn_id": row[1], "budget_id": row[2], "spend_token": row[3],
             "sku": row[4], "name": row[5], "cost": row[6], "payer_delegation_id": row[7],
-            "status": row[8], "razorpay_order_id": row[9],
+            "status": row[8], "razorpay_order_id": row[9], "checkout_id": row[10],
         }
+
+    def tag_checkout(self, payment_ids: list[str], checkout_id: str) -> None:
+        with self._lock:
+            for pid in payment_ids:
+                self.conn.execute(
+                    "UPDATE payment_intents SET checkout_id = ? WHERE payment_id = ?",
+                    (checkout_id, pid),
+                )
+            self.conn.commit()
+
+    def payments_for_checkout(self, checkout_id: str) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT payment_id FROM payment_intents WHERE checkout_id = ? ORDER BY created_at",
+            (checkout_id,),
+        ).fetchall()
+        out = []
+        for (pid,) in rows:
+            pay = self.get_payment_intent(pid)
+            if pay:
+                out.append(pay)
+        return out
 
     def set_payment_razorpay_order(self, payment_id: str, order_id: str) -> None:
         with self._lock:
