@@ -98,8 +98,8 @@ export function WalletCharts({ budget, audit }: Props) {
   return (
     <div className="grid gap-4 lg:grid-cols-3">
       <Card className="px-5 py-4">
-        <p className="text-sm font-medium text-blue-50">Budget mix</p>
-        <p className="mt-0.5 text-xs text-blue-300/60">Used versus still available</p>
+        <p className="text-sm font-medium text-nw-ink">Budget mix</p>
+        <p className="mt-0.5 text-xs text-nw-muted">Used versus still available</p>
         <div className="mt-2 h-44">
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
@@ -115,19 +115,19 @@ export function WalletCharts({ budget, audit }: Props) {
             </PieChart>
           </ResponsiveContainer>
         </div>
-        <div className="flex justify-center gap-5 text-xs text-blue-200/70">
+        <div className="flex justify-center gap-5 text-xs text-nw-muted">
           <span className="flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-full bg-blue-300" /> Available {budget.remaining_label}
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-blue-900" /> Used {fmtInrFromPaise(spent)}
+            <span className="h-2 w-2 rounded-full bg-nw-ink" /> Used {fmtInrFromPaise(spent)}
           </span>
         </div>
       </Card>
 
       <Card className="px-5 py-4">
-        <p className="text-sm font-medium text-blue-50">{people.length ? "Limits by person" : "Decisions"}</p>
-        <p className="mt-0.5 text-xs text-blue-300/60">
+        <p className="text-sm font-medium text-nw-ink">{people.length ? "Limits by person" : "Decisions"}</p>
+        <p className="mt-0.5 text-xs text-nw-muted">
           {people.length ? "Spent and remaining on each sub-limit" : "Approved vs declined amounts"}
         </p>
         <div className="mt-2 h-52">
@@ -155,8 +155,8 @@ export function WalletCharts({ budget, audit }: Props) {
       </Card>
 
       <Card className="px-5 py-4">
-        <p className="text-sm font-medium text-blue-50">Remaining over time</p>
-        <p className="mt-0.5 text-xs text-blue-300/60">After each decision on this wallet</p>
+        <p className="text-sm font-medium text-nw-ink">Remaining over time</p>
+        <p className="mt-0.5 text-xs text-nw-muted">After each decision on this wallet</p>
         <div className="mt-2 h-52">
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={series} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>

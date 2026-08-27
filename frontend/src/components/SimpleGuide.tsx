@@ -2,19 +2,25 @@ import { Link } from "react-router-dom";
 
 export function SimpleGuide({ compact = false, onClose }: { compact?: boolean; onClose?: () => void }) {
   return (
-    <section id="howto" className={compact ? "rounded-2xl border border-blue-400/15 bg-vault-panel px-5 py-4" : ""}>
+    <section
+      id="howto"
+      className={
+        compact
+          ? "rounded-2xl border border-nw-line bg-white px-5 py-4 text-nw-ink shadow-lg"
+          : "rounded-3xl border border-nw-line bg-white px-6 py-8 shadow-sm sm:px-10 sm:py-10"
+      }
+    >
       {!compact && (
         <>
-          <h2 className="font-display text-4xl md:text-5xl">In simple words</h2>
-          <p className="mt-4 max-w-2xl text-lg leading-relaxed text-blue-200/70">
+          <h2 className="font-display text-4xl text-nw-ink md:text-5xl">In simple words</h2>
+          <p className="mt-4 max-w-2xl text-lg leading-relaxed text-nw-muted">
             BoundedBuy is like giving a shopping helper a purse with a fixed amount of money.
-            You say what you need. The helper picks products that fit that amount. You check the list,
-            take things out or add things, then say yes. After you say yes, the test payment is made
-            for you, and you see a message that it is done.
+            You say what you need. The helper picks products that fit. You check the list, then say yes.
+            After you say yes, the test payment is made.
           </p>
-          <p className="mt-3 max-w-2xl text-base text-blue-300/70">
-            The helper cannot spend more than what is left in the purse. If a payment fails, the money
-            is put back. Nobody is using real money here — this is only a practice shop.
+          <p className="mt-3 max-w-2xl text-base text-nw-muted">
+            The helper cannot spend more than what is left in the purse. Nobody is using real money
+            here — this is only a practice shop.
           </p>
         </>
       )}
@@ -22,16 +28,16 @@ export function SimpleGuide({ compact = false, onClose }: { compact?: boolean; o
       {compact && (
         <div className="mb-3 flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold text-blue-50">How to use this (simple)</h2>
-            <p className="mt-1 text-sm text-blue-300/70">
-              Tell the helper what you need. It fills a basket that fits your money. You edit the list, then approve. Payment happens by itself and a message appears.
+            <h2 className="text-sm font-bold text-nw-ink">How to shop</h2>
+            <p className="mt-1 text-sm text-nw-muted">
+              Search or browse, add to cart, or ask the assistant. Approve before pay.
             </p>
           </div>
           {onClose && (
             <button
               type="button"
               onClick={onClose}
-              className="shrink-0 rounded-lg px-2 py-1 text-xs text-blue-300/70 hover:bg-blue-500/10 hover:text-blue-50"
+              className="shrink-0 rounded-lg px-2 py-1 text-xs font-medium text-nw-muted hover:bg-nw-bg"
             >
               Close
             </button>
@@ -39,35 +45,40 @@ export function SimpleGuide({ compact = false, onClose }: { compact?: boolean; o
         </div>
       )}
 
-      <ol className={compact ? "mt-2 space-y-2 text-sm text-blue-200/80" : "mt-10 grid gap-6 md:grid-cols-2 lg:grid-cols-4"}>
+      <ol className={compact ? "mt-2 space-y-2 text-sm text-nw-muted" : "mt-10 grid gap-6 md:grid-cols-2 lg:grid-cols-4"}>
         {[
-          { n: "1", t: "Write what you need", d: "Example: “restock the kitchen for a week”. Send it in the chat. Then say “yes” or “all under my budget”." },
-          { n: "2", t: "Check the ticket", d: "Items appear on the right. Remove with minus, or tap the shelf to add more." },
-          { n: "3", t: "Say yes", d: "Press Review and pay, then Approve and pay. One checkout covers the whole list." },
-          { n: "4", t: "See it is done", d: "In Razorpay use Netbanking → Success if the card Continue button does nothing. A blue message then says payment is done." },
+          { n: "1", t: "Find products", d: "Use search, categories, or the shopping assistant." },
+          { n: "2", t: "Add to cart", d: "Tap add. Edit items in the cart on the right." },
+          { n: "3", t: "Checkout", d: "Review, then pay once for the whole cart." },
+          { n: "4", t: "Done", d: "Use Netbanking Success. Receipt opens in Bills." },
         ].map((s) => (
-          <li key={s.n} className={compact ? "flex gap-2" : ""}>
-            {!compact && <div className="text-xs font-medium text-blue-400">Step {s.n}</div>}
-            {compact && <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-500 text-[11px] font-semibold text-white">{s.n}</span>}
+          <li key={s.n} className={compact ? "flex gap-2" : "rounded-2xl border border-nw-line bg-nw-bg/60 p-4"}>
+            {compact ? (
+              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-nw-brand text-[11px] font-bold text-white">
+                {s.n}
+              </span>
+            ) : (
+              <div className="text-xs font-bold text-nw-brand">Step {s.n}</div>
+            )}
             <div>
-              <h3 className={compact ? "font-medium text-blue-50" : "mt-2 text-lg font-semibold"}>{s.t}</h3>
-              <p className={compact ? "text-blue-300/70" : "mt-2 text-sm text-blue-200/60"}>{s.d}</p>
+              <h3 className={compact ? "font-semibold text-nw-ink" : "mt-2 text-lg font-bold text-nw-ink"}>{s.t}</h3>
+              <p className={compact ? "text-nw-muted" : "mt-2 text-sm text-nw-muted"}>{s.d}</p>
             </div>
           </li>
         ))}
       </ol>
 
       {!compact && (
-        <p className="mt-10 text-sm text-blue-300/70">
+        <p className="mt-10 text-sm text-nw-muted">
           Personal wallet = only you. Shared wallet = a family or team purse; some people may need to confirm.
-          You can change the purse amount and the people on the wallet card at the top. Press Save wallet.
+          Change the purse amount on the wallet card, then press Save wallet.
         </p>
       )}
 
       {!compact && (
         <Link
           to="/app"
-          className="mt-8 inline-flex rounded-full bg-blue-500 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-400"
+          className="mt-8 inline-flex rounded-xl bg-nw-brand px-5 py-2.5 text-sm font-semibold text-white hover:bg-nw-brandDark"
         >
           Try it now
         </Link>

@@ -52,8 +52,16 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions): Pr
   return new Promise((resolve, reject) => {
     const rzp = new window.Razorpay({
       ...options,
+      theme: {
+        color: "#0d9488",
+        ...(options.theme ?? {}),
+      },
       handler: (response: RazorpaySuccess) => resolve(response),
       modal: {
+        animation: false,
+        backdropclose: false,
+        escape: true,
+        confirm_close: false,
         ondismiss: () => reject(new Error("Checkout closed")),
       },
     });

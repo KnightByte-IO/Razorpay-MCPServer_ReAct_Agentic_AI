@@ -89,7 +89,7 @@ export function ProgressRing({ fraction, size = 148, strokeWidth = 10, label, su
         <span className="glow-num text-lg font-bold" style={{ color: warn || danger ? colors.solid : "#fff" }}>
           {label}
         </span>
-        <span className="mt-0.5 text-[10px] uppercase tracking-wider text-white/40">{sublabel}</span>
+        <span className="mt-0.5 text-[10px] uppercase tracking-wider text-nw-muted">{sublabel}</span>
       </div>
     </div>
   );

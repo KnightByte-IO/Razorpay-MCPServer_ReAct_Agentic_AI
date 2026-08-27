@@ -1,7 +1,6 @@
 import { Plus, Trash2 } from "lucide-react";
 import type { Budget } from "../lib/types";
 import type { MemberDraft } from "./WalletSetup";
-import { Button } from "./ui/Button";
 
 interface Props {
   budget: Budget | null;
@@ -30,137 +29,169 @@ export function VaultHeader({
   const pooled = mode === "pool";
 
   return (
-    <section className="rounded-2xl border border-blue-400/15 bg-vault-panel px-6 py-5">
-      <div className="grid gap-8 lg:grid-cols-2 lg:items-start">
+    <section className="nw-fade-up overflow-hidden rounded-2xl border border-nw-line/80 bg-nw-surface/90 shadow-[0_1px_2px_rgba(20,32,28,0.04)] backdrop-blur-sm">
+      <div className="grid gap-6 p-5 sm:p-6 lg:grid-cols-[1.15fr_0.95fr] lg:items-start">
         <div>
-          <p className="text-xs font-medium text-blue-300/70">Available to spend</p>
-          <p className="mt-1 text-3xl font-semibold tracking-tight text-blue-50">
-            {budget ? budget.remaining_label : "Loading…"}
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-nw-muted">
+            Available to spend
           </p>
-          <p className="mt-1 text-sm text-blue-200/60">
+          <p className="mt-1.5 font-display text-[2.35rem] leading-none tracking-tight text-nw-ink sm:text-[2.75rem]">
+            {budget ? budget.remaining_label : "…"}
+          </p>
+          <p className="mt-2 text-[13px] text-nw-muted">
             {budget
-              ? `${pooled ? "Shared" : "Personal"} wallet${pooled && budget.consensus_k != null ? ` · ${budget.consensus_k} approvals required` : ""}`
-              : "Preparing this wallet"}
+              ? `${pooled ? "Shared" : "Personal"} wallet${
+                  pooled && budget.consensus_k != null ? ` · ${budget.consensus_k} approvals needed` : ""
+                }`
+              : "Preparing wallet"}
           </p>
-          <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-blue-950">
+
+          <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-nw-soft">
             <div
-              className="h-full rounded-full bg-blue-400"
+              className="h-full rounded-full bg-nw-brand transition-all duration-500"
               style={{ width: `${Math.max(4, Math.min(100, fraction * 100))}%` }}
             />
           </div>
 
           {!pooled && (
-            <label className="mt-5 block text-xs text-blue-300/70">
+            <label className="mt-5 block text-[12px] font-medium text-nw-muted">
               Purse limit (₹)
-              <input
-                type="number"
-                min={100}
-                step={100}
-                value={amount}
-                onChange={(e) => onAmount(Number(e.target.value) || 0)}
-                className="mt-1 w-full max-w-xs rounded-lg border border-blue-400/30 bg-blue-950/70 px-3 py-2 text-sm text-blue-50"
-              />
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <input
+                  type="number"
+                  min={100}
+                  step={100}
+                  value={amount}
+                  onChange={(e) => onAmount(Number(e.target.value) || 0)}
+                  className="h-11 w-full max-w-[10.5rem] rounded-xl border border-nw-line bg-white px-3.5 text-[14px] font-semibold text-nw-ink outline-none transition focus:border-nw-brand focus:ring-2 focus:ring-nw-brand/20"
+                />
+                <button
+                  type="button"
+                  onClick={onApply}
+                  className="h-11 rounded-xl bg-nw-brand px-5 text-[13px] font-semibold text-white transition hover:bg-nw-brandDark"
+                >
+                  Save wallet
+                </button>
+              </div>
             </label>
           )}
+
           {pooled && (
-            <label className="mt-5 block text-xs text-blue-300/70">
-              Approvals required (k of {members.length})
-              <input
-                type="number"
-                min={1}
-                max={Math.max(1, members.length)}
-                value={consensusK}
-                onChange={(e) => onK(Number(e.target.value) || 1)}
-                className="mt-1 w-24 rounded-lg border border-blue-400/30 bg-blue-950/70 px-3 py-2 text-sm text-blue-50"
-              />
-            </label>
+            <div className="mt-5 space-y-3">
+              <label className="block text-[12px] font-medium text-nw-muted">
+                Approvals required (k of {members.length})
+                <input
+                  type="number"
+                  min={1}
+                  max={Math.max(1, members.length)}
+                  value={consensusK}
+                  onChange={(e) => onK(Number(e.target.value) || 1)}
+                  className="mt-2 h-11 w-20 rounded-xl border border-nw-line bg-white px-3 text-[14px] font-semibold text-nw-ink outline-none focus:border-nw-brand focus:ring-2 focus:ring-nw-brand/20"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={onApply}
+                className="h-11 rounded-xl bg-nw-brand px-5 text-[13px] font-semibold text-white transition hover:bg-nw-brandDark"
+              >
+                Save wallet
+              </button>
+            </div>
           )}
-          <p className="mt-2 text-[11px] text-blue-400/50">Change the numbers, then save. That starts a fresh purse.</p>
-          <div className="mt-3">
-            <Button variant="primary" onClick={onApply}>
-              Save wallet
-            </Button>
-          </div>
         </div>
 
-        {pooled ? (
-          <div>
-            <p className="text-xs font-medium text-blue-300/70">People and their limits (₹)</p>
-            <ul className="mt-3 space-y-2">
-              {members.map((m, i) => (
-                <li key={i} className="flex flex-wrap items-center gap-2">
-                  <input
-                    aria-label="Name"
-                    placeholder="Name"
-                    value={m.name}
-                    onChange={(e) => {
-                      const next = [...members];
-                      next[i] = { ...m, name: e.target.value };
-                      onMembers(next);
-                    }}
-                    className="w-32 rounded-lg border border-blue-400/30 bg-blue-950/70 px-2 py-1.5 text-sm text-blue-50 placeholder:text-blue-400/45"
-                  />
-                  <input
-                    aria-label={`Limit for ${m.name || "person"}`}
-                    placeholder="Limit"
-                    type="number"
-                    min={50}
-                    step={50}
-                    value={m.limitRupees || ""}
-                    onChange={(e) => {
-                      const next = [...members];
-                      next[i] = { ...m, limitRupees: Number(e.target.value) || 0 };
-                      onMembers(next);
-                    }}
-                    className="w-24 rounded-lg border border-blue-400/30 bg-blue-950/70 px-2 py-1.5 text-sm text-blue-50 placeholder:text-blue-400/45"
-                  />
-                  <select
-                    aria-label={`Vote for ${m.name}`}
-                    value={m.votePolicy}
-                    onChange={(e) => {
-                      const next = [...members];
-                      next[i] = { ...m, votePolicy: e.target.value as MemberDraft["votePolicy"] };
-                      onMembers(next);
-                    }}
-                    className="rounded-lg border border-blue-400/30 bg-blue-950/70 px-2 py-1.5 text-xs text-blue-50"
-                  >
-                    <option value="always">Auto-approve</option>
-                    <option value="prompt">Must confirm</option>
-                  </select>
-                  <button
-                    type="button"
-                    className="text-blue-400 hover:text-blue-100"
-                    onClick={() => onMembers(members.filter((_, j) => j !== i))}
-                    disabled={members.length <= 1}
-                    aria-label="Remove person"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <button
-              type="button"
-              className="mt-3 inline-flex items-center gap-1 text-xs text-blue-300 hover:text-blue-50"
-              onClick={() =>
-                onMembers([
-                  ...members,
-                  { name: "", limitRupees: 500, votePolicy: "prompt" },
-                ])
-              }
-            >
-              <Plus size={14} /> Add person
-            </button>
-            <p className="mt-2 text-[11px] text-blue-400/50">
-              Shared total is the sum of these limits (₹
-              {members.reduce((s, m) => s + m.limitRupees, 0).toLocaleString("en-IN")}).
-            </p>
-          </div>
-        ) : (
-          <div className="text-sm text-blue-300/70">
-            You are the only person on this personal wallet. Edit the purse limit on the left, then Save wallet.
-          </div>
-        )}
+        <div className="rounded-xl bg-[#0f3d38] p-5 text-[#e8f5f2] shadow-sm dark:bg-[#0a2e2a]">
+          {pooled ? (
+            <>
+              <p className="font-display text-xl tracking-tight text-[#e8f5f2]">People & limits</p>
+              <ul className="mt-3 space-y-2">
+                {members.map((m, i) => (
+                  <li key={i} className="flex flex-wrap items-center gap-2">
+                    <input
+                      aria-label="Name"
+                      placeholder="Name"
+                      value={m.name}
+                      onChange={(e) => {
+                        const next = [...members];
+                        next[i] = { ...m, name: e.target.value };
+                        onMembers(next);
+                      }}
+                      className="h-9 min-w-[6rem] flex-1 rounded-lg border border-nw-line bg-white px-2.5 text-[13px] text-nw-ink"
+                    />
+                    <input
+                      aria-label="Limit"
+                      type="number"
+                      min={100}
+                      value={m.limitRupees}
+                      onChange={(e) => {
+                        const next = [...members];
+                        next[i] = { ...m, limitRupees: Number(e.target.value) || 0 };
+                        onMembers(next);
+                      }}
+                      className="h-9 w-24 rounded-lg border border-nw-line bg-white px-2.5 text-[13px] font-semibold text-nw-ink"
+                    />
+                    <select
+                      aria-label="Vote policy"
+                      value={m.votePolicy}
+                      onChange={(e) => {
+                        const next = [...members];
+                        next[i] = { ...m, votePolicy: e.target.value as MemberDraft["votePolicy"] };
+                        onMembers(next);
+                      }}
+                      className="h-9 rounded-lg border border-nw-line bg-white px-2 text-[12px] text-nw-ink"
+                    >
+                      <option value="always">Auto-approve</option>
+                      <option value="prompt">Must confirm</option>
+                    </select>
+                    {members.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={() => onMembers(members.filter((_, j) => j !== i))}
+                        className="rounded-lg p-1.5 text-nw-warn hover:bg-red-50"
+                        aria-label="Remove member"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                onClick={() =>
+                  onMembers([...members, { name: "", limitRupees: 1000, votePolicy: "prompt" }])
+                }
+                className="mt-3 flex items-center gap-1 text-[12px] font-semibold text-nw-brand hover:underline"
+              >
+                <Plus size={14} /> Add person
+              </button>
+            </>
+          ) : (
+            <>
+              <p className="font-display text-[1.35rem] leading-snug tracking-tight text-[#e8f5f2] sm:text-xl">
+                Shop within your purse
+              </p>
+              <p className="mt-2 text-[13px] leading-relaxed text-[#b7d4ce]">
+                Browse the catalog or ask the assistant. Nothing leaves the wallet until you
+                approve checkout.
+              </p>
+              <ol className="mt-4 space-y-2 text-[12.5px] text-[#d5ebe6]">
+                {[
+                  "Add items that fit your remaining limit",
+                  "Review the cart, then place the order",
+                  "Confirm once — one payment for the basket",
+                ].map((t, i) => (
+                  <li key={t} className="flex gap-2.5">
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#14b8a6] text-[10px] font-bold text-[#0f3d38]">
+                      {i + 1}
+                    </span>
+                    {t}
+                  </li>
+                ))}
+              </ol>
+            </>
+          )}
+        </div>
       </div>
     </section>
   );

@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
+import { ThemeToggle } from "../components/ThemeToggle";
 import { SimpleGuide } from "../components/SimpleGuide";
 import {
   ArrowRight,
@@ -14,8 +15,7 @@ import {
 
 export function Landing() {
   return (
-    <div className="min-h-screen bg-vault-bg text-blue-50">
-      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top,rgba(37,99,235,0.28),transparent_55%)]" />
+    <div className="theme-site">
       <Nav />
       <Hero />
       <SimpleHow />
@@ -30,73 +30,81 @@ export function Landing() {
 
 function Nav() {
   return (
-    <header className="relative z-10 mx-auto flex max-w-6xl items-center justify-between px-6 py-5">
-      <Link to="/" className="flex items-center gap-2">
-        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-500/20 text-blue-300 ring-1 ring-blue-400/40">
-          <ShieldHalf size={18} />
-        </span>
-        <span className="text-sm font-semibold tracking-tight">BoundedBuy</span>
-      </Link>
-      <nav className="hidden items-center gap-8 text-sm text-blue-200/70 md:flex">
-        <a href="#howto" className="hover:text-white">How to use</a>
-        <a href="#product" className="hover:text-white">Product</a>
-        <Link to="/merchant" className="hover:text-white">Merchant</Link>
-      </nav>
-      <Link
-        to="/app"
-        className="rounded-full bg-blue-500 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-400"
-      >
-        Open as AI buyer
-      </Link>
+    <header className="sticky top-0 z-20 border-b border-nw-line bg-nw-surface/90 backdrop-blur-xl">
+      <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
+        <Link to="/" className="flex items-center gap-2.5">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-nw-brand text-white">
+            <ShieldHalf size={18} />
+          </span>
+          <span className="text-sm font-bold tracking-tight text-nw-ink">BoundedBuy</span>
+        </Link>
+        <nav className="hidden items-center gap-8 text-sm font-medium text-nw-muted md:flex">
+          <a href="#howto" className="hover:text-nw-brand">How to use</a>
+          <a href="#product" className="hover:text-nw-brand">Product</a>
+          <Link to="/merchant" className="hover:text-nw-brand">Merchant</Link>
+        </nav>
+        <div className="flex items-center gap-2">
+          <ThemeToggle />
+          <Link
+            to="/app"
+            className="rounded-xl bg-nw-brand px-4 py-2 text-sm font-semibold text-white hover:bg-nw-brandDark"
+          >
+            Open shop
+          </Link>
+        </div>
+      </div>
     </header>
   );
 }
 
 function Hero() {
   return (
-    <section className="relative mx-auto max-w-6xl px-6 pb-20 pt-10 md:pt-16">
+    <section className="relative mx-auto max-w-6xl px-6 pb-20 pt-12 md:pt-20">
       <motion.p
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
-        className="mb-5 inline-flex items-center gap-2 rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-1 text-[11px] uppercase tracking-[0.18em] text-blue-200"
+        className="mb-5 inline-flex items-center gap-2 rounded-full border border-nw-brand/25 bg-nw-soft px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-nw-brand"
       >
-        Track 01 · AI Growth &amp; Agentic Commerce
+        Track 01 · Agentic commerce
       </motion.p>
       <motion.h1
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.05 }}
-        className="max-w-4xl font-display text-5xl font-normal leading-[1.05] tracking-tight md:text-7xl"
+        className="max-w-4xl font-display text-5xl leading-[1.05] tracking-tight text-nw-ink md:text-7xl"
       >
         An AI shopping helper with a fixed purse.
-        <span className="block text-blue-300/50">You say what you need. It cannot spend more than you allow.</span>
+        <span className="mt-2 block text-nw-muted">You say what you need. It cannot spend more than you allow.</span>
       </motion.h1>
-      <p className="mt-6 max-w-xl text-lg leading-relaxed text-blue-200/70">
-        You talk to the helper, or tap the shelf. A ticket fills with items that still fit the purse.
-        You approve once; Razorpay test Checkout charges the whole list together. Practice money only.
+      <p className="mt-6 max-w-xl text-lg leading-relaxed text-nw-muted">
+        Talk to the helper or browse the shelf. Approve once — Razorpay test Checkout charges the
+        whole basket. Practice money only.
       </p>
       <div className="mt-8 flex flex-wrap gap-3">
         <Link
           to="/app"
-          className="inline-flex items-center gap-2 rounded-full bg-blue-500 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-400"
+          className="inline-flex items-center gap-2 rounded-xl bg-nw-ink px-5 py-3 text-sm font-semibold text-white hover:bg-nw-brand"
         >
-          Launch as AI buyer <ArrowRight size={16} />
+          Launch shop <ArrowRight size={16} />
         </Link>
-        <a href="#howto" className="inline-flex items-center gap-2 rounded-full border border-blue-400/25 px-5 py-3 text-sm text-blue-200 hover:text-blue-50">
+        <a
+          href="#howto"
+          className="inline-flex items-center gap-2 rounded-xl border border-nw-line bg-white px-5 py-3 text-sm font-semibold text-nw-ink hover:border-nw-brand"
+        >
           How to use
         </a>
       </div>
-      <div className="mt-16 overflow-hidden rounded-3xl border border-blue-400/15 bg-gradient-to-b from-blue-500/15 to-transparent p-1">
-        <div className="rounded-[22px] bg-blue-950/80 p-6 md:p-10">
+      <div className="mt-16 overflow-hidden rounded-3xl border border-nw-line bg-white p-1 shadow-sm">
+        <div className="rounded-[22px] bg-gradient-to-br from-nw-soft to-white p-6 md:p-10">
           <div className="grid gap-4 md:grid-cols-3">
             {[
               { k: "You write", v: "What you need, in plain words" },
               { k: "Helper shops", v: "A list that fits your money" },
               { k: "You approve", v: "Then payment is done for you" },
             ].map((row) => (
-              <div key={row.k} className="rounded-2xl border border-blue-400/15 bg-blue-500/5 p-5">
-                <div className="text-xs uppercase tracking-widest text-blue-300">{row.k}</div>
-                <div className="mt-2 text-lg font-medium">{row.v}</div>
+              <div key={row.k} className="rounded-2xl border border-nw-line bg-white p-5">
+                <div className="text-xs font-bold uppercase tracking-widest text-nw-brand">{row.k}</div>
+                <div className="mt-2 text-lg font-semibold text-nw-ink">{row.v}</div>
               </div>
             ))}
           </div>
@@ -116,7 +124,7 @@ function SimpleHow() {
 
 function Logos() {
   return (
-    <p className="mx-auto max-w-6xl px-6 pb-16 text-center text-[11px] uppercase tracking-[0.22em] text-blue-400/40">
+    <p className="mx-auto max-w-6xl px-6 pb-16 text-center text-[11px] font-semibold uppercase tracking-[0.22em] text-nw-muted">
       You write · Helper shops · You check · Payment done
     </p>
   );
@@ -130,18 +138,19 @@ function Features() {
     { icon: CreditCard, title: "You approve first", body: "Nothing is charged until you say yes on the basket. Then the test payment is done for you." },
     { icon: Wallet, title: "A clear price list", body: "The helper reads a product list with names and prices. It does not guess the price." },
     { icon: Sparkles, title: "Helpful extras", body: "If something fits, the helper may add a matching extra — still only if it fits the remaining money." },
-    { icon: CreditCard, title: "Talk, then shop", body: "Write what you need in plain words, or tap a product. Both fill the same basket." },
   ];
   return (
     <section id="product" className="mx-auto max-w-6xl px-6 pb-24">
-      <h2 className="font-display text-4xl md:text-5xl">What this is for</h2>
-      <p className="mt-3 max-w-lg text-blue-200/60">A shop where a helper can buy for you — but only with the money you already set aside.</p>
+      <h2 className="font-display text-4xl text-nw-ink md:text-5xl">What this is for</h2>
+      <p className="mt-3 max-w-lg text-nw-muted">
+        A shop where a helper can buy for you — but only with the money you already set aside.
+      </p>
       <div className="mt-10 grid gap-4 md:grid-cols-3">
         {items.map(({ icon: Icon, title, body }) => (
-          <div key={title} className="rounded-2xl border border-blue-400/15 bg-blue-500/5 p-6">
-            <Icon className="text-blue-300" size={20} />
-            <h3 className="mt-4 text-base font-semibold">{title}</h3>
-            <p className="mt-2 text-sm leading-relaxed text-blue-200/60">{body}</p>
+          <div key={title} className="rounded-2xl border border-nw-line bg-white p-6 shadow-sm">
+            <Icon className="text-nw-brand" size={22} />
+            <h3 className="mt-4 text-base font-bold text-nw-ink">{title}</h3>
+            <p className="mt-2 text-sm leading-relaxed text-nw-muted">{body}</p>
           </div>
         ))}
       </div>
@@ -157,15 +166,15 @@ function How() {
     { n: "04", t: "Pay or put back", d: "If the test payment works, the money is used. If it fails, the money is returned to the purse." },
   ];
   return (
-    <section id="how" className="border-y border-blue-400/15 bg-blue-950/40 py-20">
+    <section id="how" className="border-y border-nw-line bg-white py-20">
       <div className="mx-auto max-w-6xl px-6">
-        <h2 className="font-display text-4xl">What happens behind the button</h2>
+        <h2 className="font-display text-4xl text-nw-ink">What happens behind the button</h2>
         <div className="mt-10 grid gap-6 md:grid-cols-4">
           {steps.map((s) => (
             <div key={s.n}>
-              <div className="font-mono text-xs text-blue-400">{s.n}</div>
-              <h3 className="mt-2 text-lg font-semibold">{s.t}</h3>
-              <p className="mt-2 text-sm text-blue-200/60">{s.d}</p>
+              <div className="tabular-nums text-xs font-bold text-nw-brand">{s.n}</div>
+              <h3 className="mt-2 text-lg font-bold text-nw-ink">{s.t}</h3>
+              <p className="mt-2 text-sm text-nw-muted">{s.d}</p>
             </div>
           ))}
         </div>
@@ -177,14 +186,13 @@ function How() {
 function Cta() {
   return (
     <section id="bar" className="mx-auto max-w-6xl px-6 py-24 text-center">
-      <h2 className="font-display text-4xl md:text-6xl">Ready to try</h2>
-      <p className="mx-auto mt-4 max-w-lg text-blue-200/60">
-        Open the wallet, write what you need, fill a basket, and approve. Open History any time to see
-        a simple record of what was approved or refused. This is practice money only.
+      <h2 className="font-display text-4xl text-nw-ink md:text-6xl">Ready to try</h2>
+      <p className="mx-auto mt-4 max-w-lg text-nw-muted">
+        Open the wallet, write what you need, fill a basket, and approve. Practice money only.
       </p>
       <Link
         to="/app"
-        className="mt-8 inline-flex items-center gap-2 rounded-full bg-blue-500 px-6 py-3 text-sm font-semibold text-white hover:bg-blue-400"
+        className="mt-8 inline-flex items-center gap-2 rounded-xl bg-nw-brand px-6 py-3 text-sm font-semibold text-white hover:bg-nw-brandDark"
       >
         Enter BoundedBuy <ArrowRight size={16} />
       </Link>
@@ -194,7 +202,7 @@ function Cta() {
 
 function Footer() {
   return (
-    <footer className="border-t border-blue-400/15 px-6 py-8 text-center text-xs text-blue-400/40">
+    <footer className="border-t border-nw-line bg-white px-6 py-8 text-center text-xs font-medium text-nw-muted">
       BoundedBuy · Track 01 agentic commerce · Razorpay test-mode only · MIT
     </footer>
   );

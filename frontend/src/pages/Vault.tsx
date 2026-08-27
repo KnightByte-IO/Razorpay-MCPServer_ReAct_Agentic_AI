@@ -1,6 +1,6 @@
-import { useEffect, useState, useCallback, type ReactNode } from "react";
+﻿import { useEffect, useState, useCallback, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ScrollText, Wallet, Users2, RefreshCcw, ArrowLeft, CircleHelp, Receipt } from "lucide-react";
+import { Wallet, Users2, ArrowLeft, CircleHelp, Search, ShoppingCart } from "lucide-react";
 import { VaultHeader } from "../components/VaultHeader";
 import { WalletCharts } from "../components/WalletCharts";
 import { type MemberDraft } from "../components/WalletSetup";
@@ -10,12 +10,13 @@ import { OrderTicket } from "../components/OrderTicket";
 import { AuditDrawer } from "../components/AuditDrawer";
 import { BillReceipt } from "../components/BillReceipt";
 import { BillsDrawer } from "../components/BillsDrawer";
-import { Button } from "../components/ui/Button";
 import { api } from "../lib/api";
 import { listBills, saveBill, type SavedBill } from "../lib/bills";
 import { useAgentSession } from "../hooks/useAgentSession";
 import { BasketModal } from "../components/BasketModal";
 import { ShopChat, type ChatMsg } from "../components/ShopChat";
+import { ThemeToggle } from "../components/ThemeToggle";
+import { SimpleGuide } from "../components/SimpleGuide";
 import type { Budget, CatalogItem, AuditEntry } from "../lib/types";
 
 type Mode = "single" | "pool";
@@ -95,6 +96,7 @@ export function Vault() {
   const [bills, setBills] = useState<SavedBill[]>(() => listBills());
   const [activeBill, setActiveBill] = useState<SavedBill | null>(null);
   const [receiptOpen, setReceiptOpen] = useState(false);
+  const [search, setSearch] = useState("");
 
   const refreshAudit = useCallback((budgetId: string) => {
     api.getAudit(budgetId).then(setAuditEntries);
@@ -285,7 +287,7 @@ export function Vault() {
           budget_id: budget.budget_id,
           spend_token: spend,
           action: "shop_chat",
-          reason: `Chat: "${text.slice(0, 100)}" → ${res.items.length} item(s)`,
+          reason: `Chat: "${text.slice(0, 100)}" -> ${res.items.length} item(s)`,
           cost: res.items.reduce((s, i) => s + i.price, 0),
         }).catch(() => undefined);
       }
@@ -300,6 +302,8 @@ export function Vault() {
   const approveAndPay = async () => {
     if (!budget || basket.length === 0) return;
     setPaying(true);
+    setBasketOpen(false);
+    setToast("Opening payment…");
     const spendKey = () =>
       sessionStorage.getItem(`bb_spend_${budget.budget_id}`) || budget.spend_token || "";
     try {
@@ -340,7 +344,6 @@ export function Vault() {
         }));
       }
       refreshAudit(budget.budget_id);
-      setBasketOpen(false);
       if (captured.ok) {
         const bill = saveBill({
           budget_id: budget.budget_id,
@@ -368,35 +371,97 @@ export function Vault() {
     }
   };
 
-  return (
-    <div className="flex min-h-screen flex-col bg-vault-bg">
-      <div className="sticky top-0 z-20 border-b border-blue-400/15 bg-vault-bg/90 px-4 py-3 backdrop-blur-xl md:px-6">
-        <div className="mx-auto max-w-[1600px]">
-          <TopBar
-            mode={mode}
-            frozen={frozen}
-            onToggleFreeze={() => setFrozen((f) => !f)}
-            onModeChange={changeMode}
-            onOpenAudit={() => {
-              if (budget) refreshAudit(budget.budget_id);
-              setAuditOpen(true);
-            }}
-            onOpenBills={() => {
-              setBills(listBills());
-              setBillsOpen(true);
-            }}
-            onResetSession={() => {
-              if (budget?.budget_id) clearShopMemory(budget.budget_id);
-              reset();
-              setBasket([]);
-              setChat([]);
-              bootstrap(mode, true);
-            }}
-          />
-        </div>
-      </div>
 
-      <div className="mx-auto flex w-full max-w-[1400px] flex-1 flex-col gap-4 px-4 py-4 md:px-6">
+  return (
+    <div className="theme-site flex min-h-screen flex-col">
+      <header className="sticky top-0 z-30 border-b border-nw-line/70 bg-nw-surface/80 backdrop-blur-xl">
+        <div className="mx-auto max-w-[1400px] px-3 py-3 md:px-4">
+          <div className="flex items-center gap-3">
+            <Link
+              to="/"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-nw-muted transition hover:bg-nw-bg hover:text-nw-ink"
+              title="Home"
+            >
+              <ArrowLeft size={18} />
+            </Link>
+            <Link to="/app" className="shrink-0 leading-none">
+              <span className="text-[1.25rem] font-semibold tracking-tight text-nw-ink sm:text-[1.35rem]">
+                Northwind
+              </span>
+              <span className="ml-1.5 align-middle text-[10px] font-semibold uppercase tracking-[0.14em] text-nw-brand">
+                Home
+              </span>
+            </Link>
+
+            <div className="hidden h-10 min-w-0 flex-1 items-center rounded-xl border border-nw-line bg-nw-bg/60 md:flex">
+              <Search className="ml-3 shrink-0 text-nw-muted" size={16} />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search products..."
+                className="w-full bg-transparent px-3 py-2 text-[14px] text-nw-ink placeholder:text-nw-muted focus:outline-none"
+              />
+            </div>
+
+            <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
+              <div className="mr-1 hidden rounded-xl bg-nw-bg p-0.5 lg:flex">
+                <ModeButton icon={<Wallet size={12} />} label="Personal" active={mode === "single"} onClick={() => changeMode("single")} />
+                <ModeButton icon={<Users2 size={12} />} label="Shared" active={mode === "pool"} onClick={() => changeMode("pool")} />
+              </div>
+              <button type="button" onClick={() => { setBills(listBills()); setBillsOpen(true); }} className="hidden rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-nw-muted transition hover:bg-nw-bg hover:text-nw-ink sm:inline">
+                Bills
+              </button>
+              <button type="button" onClick={() => { if (budget) refreshAudit(budget.budget_id); setAuditOpen(true); }} className="hidden rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-nw-muted transition hover:bg-nw-bg hover:text-nw-ink sm:inline">
+                Orders
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (budget?.budget_id) clearShopMemory(budget.budget_id);
+                  reset();
+                  setBasket([]);
+                  setChat([]);
+                  bootstrap(mode, true);
+                }}
+                className="rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-nw-muted transition hover:bg-nw-bg hover:text-nw-ink"
+              >
+                Reset
+              </button>
+              <button type="button" onClick={() => setFrozen((f) => !f)} className="rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-nw-muted transition hover:bg-nw-bg hover:text-nw-ink">
+                {frozen ? "Resume" : "Pause"}
+              </button>
+              <ThemeToggle />
+              <div className="ml-1 flex items-center gap-1.5 rounded-lg bg-nw-accent px-3 py-1.5 text-[13px] font-semibold text-white">
+                <ShoppingCart size={15} />
+                {basket.length}
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-2.5 flex h-10 items-center rounded-xl border border-nw-line bg-nw-bg/60 md:hidden">
+            <Search className="ml-3 shrink-0 text-nw-muted" size={16} />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search products..."
+              className="w-full bg-transparent px-3 py-2 text-[14px] text-nw-ink placeholder:text-nw-muted focus:outline-none"
+            />
+          </div>
+
+          <div className="mt-2 flex gap-1 overflow-x-auto pb-0.5 lg:hidden">
+            <ModeButton icon={<Wallet size={12} />} label="Personal" active={mode === "single"} onClick={() => changeMode("single")} />
+            <ModeButton icon={<Users2 size={12} />} label="Shared" active={mode === "pool"} onClick={() => changeMode("pool")} />
+            <button type="button" onClick={() => { setBills(listBills()); setBillsOpen(true); }} className="rounded-lg px-2.5 py-1 text-[12px] font-medium text-nw-muted hover:bg-nw-bg sm:hidden">
+              Bills
+            </button>
+            <button type="button" onClick={() => { if (budget) refreshAudit(budget.budget_id); setAuditOpen(true); }} className="rounded-lg px-2.5 py-1 text-[12px] font-medium text-nw-muted hover:bg-nw-bg sm:hidden">
+              Orders
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div className="mx-auto flex w-full max-w-[1400px] flex-1 flex-col gap-4 px-3 py-4 md:px-4">
         <VaultHeader
           budget={budget}
           mode={mode}
@@ -414,42 +479,51 @@ export function Vault() {
           }}
         />
 
-        <div className="grid flex-1 gap-5 lg:grid-cols-[minmax(0,1fr)_19rem] lg:items-start">
-          <ShopChat
-            messages={chat}
-            busy={chatBusy}
-            disabled={frozen || loading || paying}
-            onSend={sendChat}
-          />
+        <div className="flex gap-2 sm:hidden">
+          <ModeButton light icon={<Wallet size={12} />} label="Personal" active={mode === "single"} onClick={() => changeMode("single")} />
+          <ModeButton light icon={<Users2 size={12} />} label="Shared" active={mode === "pool"} onClick={() => changeMode("pool")} />
+        </div>
+
+        <div className="grid flex-1 gap-4 lg:grid-cols-[minmax(0,1fr)_21rem] lg:items-start">
+          <div className="space-y-4">
+            <ShopChat
+              messages={chat}
+              busy={chatBusy}
+              disabled={frozen || loading || paying}
+              onSend={sendChat}
+            />
+            <ProductShelf
+              catalog={catalog}
+              loading={loading}
+              busy={frozen || paying || chatBusy}
+              onPick={addFromShelf}
+              search={search}
+              onSearch={setSearch}
+            />
+          </div>
           <OrderTicket
             remainingPaise={budget?.remaining ?? 0}
             basket={basket}
             busy={paying}
             onRemove={removeFromTicket}
             onReview={() => {
-              setPurpose(chat.filter((m) => m.role === "user").at(-1)?.text || "Counter order");
+              const lastUser = [...chat].reverse().find((m) => m.role === "user");
+              setPurpose(lastUser?.text || search || "Cart order");
               setPromptVotes({});
               setBasketOpen(true);
             }}
           />
         </div>
 
-        <ProductShelf
-          catalog={catalog}
-          loading={loading}
-          busy={frozen || paying || chatBusy}
-          onPick={addFromShelf}
-        />
-
         <button
           type="button"
           onClick={() => setDeskOpen((v) => !v)}
-          className="self-start text-xs text-blue-400/60 hover:text-blue-200"
+          className="self-start text-[12px] font-medium text-nw-muted transition hover:text-nw-brand"
         >
-          {deskOpen ? "Hide wallet tools" : "Wallet, charts, and payment log"}
+          {deskOpen ? "Hide wallet tools" : "Wallet charts and payment log"}
         </button>
         {deskOpen && (
-          <div className="space-y-4 pb-6">
+          <div className="space-y-4 rounded-2xl border border-nw-line/80 bg-white/90 p-4 shadow-[0_1px_2px_rgba(20,32,28,0.04)]">
             <WalletCharts budget={budget} audit={auditEntries} />
             <AgentStream
               steps={steps}
@@ -463,8 +537,8 @@ export function Vault() {
           </div>
         )}
 
-        <p className="pb-3 text-center text-xs text-blue-400/40">
-          Test pay: Mastercard 5267 3181 8797 5449 · any future date · any CVV
+        <p className="pb-2 text-center text-[11px] text-nw-muted">
+          {"Test pay: Mastercard 5267 3181 8797 5449 · any future date · any CVV · Netbanking to Success"}
         </p>
       </div>
 
@@ -507,90 +581,63 @@ export function Vault() {
       />
 
       {toast && (
-        <div className="fixed bottom-6 left-1/2 z-[60] -translate-x-1/2 rounded-full bg-blue-500 px-5 py-3 text-sm font-medium text-white shadow-lg">
+        <div className="fixed bottom-6 left-1/2 z-[60] -translate-x-1/2 rounded-xl bg-nw-ink px-5 py-3 text-sm font-semibold text-white shadow-lg">
           {toast}
         </div>
       )}
 
       <div className="fixed bottom-6 right-6 z-[55] flex flex-col items-end gap-3">
         {helpOpen && (
-          <div className="max-h-[70vh] w-[min(100vw-2rem,22rem)] overflow-y-auto shadow-xl">
+          <div className="max-h-[70vh] w-[min(100vw-2rem,22rem)] overflow-y-auto rounded-2xl shadow-xl">
             <SimpleGuide compact onClose={() => setHelpOpen(false)} />
           </div>
         )}
         <button
           type="button"
           onClick={() => setHelpOpen((open) => !open)}
-          className="flex items-center gap-2 rounded-full bg-blue-500 px-4 py-3 text-sm font-semibold text-white shadow-lg hover:bg-blue-400"
+          className="flex items-center gap-2 rounded-xl bg-nw-brand px-4 py-3 text-sm font-semibold text-white shadow-lg transition hover:bg-nw-brandDark"
         >
           <CircleHelp size={18} />
-          {helpOpen ? "Hide how to use" : "How to use"}
+          {helpOpen ? "Hide help" : "Help"}
         </button>
       </div>
     </div>
   );
 }
 
-function TopBar({
-  mode,
-  frozen,
-  onToggleFreeze,
-  onModeChange,
-  onOpenAudit,
-  onOpenBills,
-  onResetSession,
+function ModeButton({
+  icon,
+  label,
+  active,
+  onClick,
+  light,
 }: {
-  mode: Mode;
-  frozen: boolean;
-  onToggleFreeze: () => void;
-  onModeChange: (m: Mode) => void;
-  onOpenAudit: () => void;
-  onOpenBills: () => void;
-  onResetSession: () => void;
+  icon: ReactNode;
+  label: string;
+  active: boolean;
+  onClick: () => void;
+  light?: boolean;
 }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex items-center gap-3">
-        <Link to="/" className="text-blue-300/70 hover:text-blue-50" title="Home">
-          <ArrowLeft size={16} />
-        </Link>
-        <Link to="/merchant" className="text-xs text-blue-300/70 hover:text-blue-50">
-          Merchant
-        </Link>
-        <div>
-          <h1 className="text-[15px] font-semibold tracking-tight text-blue-50">BoundedBuy</h1>
-          <p className="text-xs text-blue-300/60">AI buyer · merchant storefront</p>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex rounded-lg border border-blue-400/20 p-0.5">
-          <ModeButton icon={<Wallet size={13} />} label="Personal" active={mode === "single"} onClick={() => onModeChange("single")} />
-          <ModeButton icon={<Users2 size={13} />} label="Shared" active={mode === "pool"} onClick={() => onModeChange("pool")} />
-        </div>
-        <Button variant="ghost" icon={<RefreshCcw size={14} />} onClick={onResetSession}>
-          Reset
-        </Button>
-        <Button variant="outline" icon={<Receipt size={14} />} onClick={onOpenBills}>
-          Bills
-        </Button>
-        <Button variant="outline" icon={<ScrollText size={14} />} onClick={onOpenAudit}>
-          History
-        </Button>
-        <Button variant={frozen ? "success" : "outline"} onClick={onToggleFreeze}>
-          {frozen ? "Resume" : "Pause"}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function ModeButton({ icon, label, active, onClick }: { icon: ReactNode; label: string; active: boolean; onClick: () => void }) {
+  if (light) {
+    return (
+      <button
+        onClick={onClick}
+        className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+          active
+            ? "border-nw-ink bg-nw-ink text-white"
+            : "border-nw-line bg-white text-nw-ink hover:bg-nw-bg"
+        }`}
+      >
+        {icon}
+        {label}
+      </button>
+    );
+  }
   return (
     <button
       onClick={onClick}
-      className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium ${
-        active ? "bg-blue-500 text-white" : "text-blue-300/70 hover:text-blue-100"
+      className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
+        active ? "bg-white text-nw-ink shadow-sm" : "text-nw-muted hover:text-nw-ink"
       }`}
     >
       {icon}

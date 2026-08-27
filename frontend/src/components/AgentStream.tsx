@@ -40,18 +40,18 @@ export function AgentStream({ steps, finalMessage, onSubmitVotes, onCheckout }: 
     <Card className="flex h-full min-h-[360px] flex-col overflow-hidden">
       <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-4">
         <div>
-          <h2 className="text-base font-semibold text-blue-50">Activity</h2>
-          <p className="mt-0.5 text-sm text-blue-500">
+          <h2 className="text-base font-semibold text-nw-ink">Activity</h2>
+          <p className="mt-0.5 text-sm text-nw-ink0">
             {live ? "Working on a purchase" : `${assistantLabel(steps)} is waiting`}
           </p>
         </div>
-        <span className="text-xs text-blue-500">{steps.length} {steps.length === 1 ? "step" : "steps"}</span>
+        <span className="text-xs text-nw-ink0">{steps.length} {steps.length === 1 ? "step" : "steps"}</span>
       </div>
 
       <div className="flex-1 space-y-3 overflow-y-auto px-5 py-5">
         {steps.length === 0 && !finalMessage && (
-          <div className="flex h-full flex-col justify-center py-8 text-sm leading-relaxed text-blue-500">
-            <p className="font-medium text-blue-300">Nothing in progress</p>
+          <div className="flex h-full flex-col justify-center py-8 text-sm leading-relaxed text-nw-ink0">
+            <p className="font-medium text-nw-brand">Nothing in progress</p>
             <p className="mt-2 max-w-sm">
               Use the purpose box. The agent fills a basket; you add or remove, then Approve and pay.
             </p>
@@ -70,7 +70,7 @@ export function AgentStream({ steps, finalMessage, onSubmitVotes, onCheckout }: 
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0 }}
-              className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm text-blue-200"
+              className="rounded-xl border border-nw-line bg-nw-bg px-4 py-3 text-sm text-nw-muted"
             >
               {finalMessage}
             </motion.div>
@@ -94,18 +94,18 @@ function StepCard({ step, index, onSubmitVotes, onCheckout }: { step: AgentStep;
       exit={{ opacity: 0, scale: 0.97 }}
       transition={{ duration: 0.25, ease: "easeOut" }}
       className={cn(
-        "gradient-border overflow-hidden rounded-xl bg-black/20",
+        "gradient-border overflow-hidden rounded-xl bg-nw-bg",
       )}
     >
       <button
         onClick={() => setCollapsed((c) => !c)}
         className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-white/[0.02]"
       >
-        <div className="flex items-center gap-2 text-xs text-blue-500">
+        <div className="flex items-center gap-2 text-xs text-nw-ink0">
           <span>Step {index + 1}</span>
           {settled && <PhaseBadge phase={step.phase} />}
         </div>
-        <ChevronDown size={14} className={cn("text-white/30 transition-transform", collapsed && "-rotate-90")} />
+        <ChevronDown size={14} className={cn("text-nw-muted transition-transform", collapsed && "-rotate-90")} />
       </button>
 
       <motion.div
@@ -121,14 +121,14 @@ function StepCard({ step, index, onSubmitVotes, onCheckout }: { step: AgentStep;
               <Brain size={14} />
             </div>
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-medium text-blue-500">Considering</p>
+              <p className="text-xs font-medium text-nw-ink0">Considering</p>
               {step.phase === "thinking" ? (
                 <ThinkingShimmer />
               ) : (
-                <p className="mt-1 text-sm leading-relaxed text-white/85">{step.thought}</p>
+                <p className="mt-1 text-sm leading-relaxed text-nw-ink">{step.thought}</p>
               )}
               {step.policyUsed && step.thought && (
-                <span className="mt-1 inline-block text-[10px] text-white/25">policy: {step.policyUsed}</span>
+                <span className="mt-1 inline-block text-[10px] text-nw-muted">policy: {step.policyUsed}</span>
               )}
             </div>
           </div>
@@ -136,14 +136,14 @@ function StepCard({ step, index, onSubmitVotes, onCheckout }: { step: AgentStep;
           {/* Action */}
           {step.action && (
             <div className="mt-3 flex items-center gap-3 pl-10">
-              <div className="flex flex-1 items-center justify-between rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2">
+              <div className="flex flex-1 items-center justify-between rounded-lg border border-nw-line bg-nw-bg px-3 py-2">
                 <div>
-                  <p className="text-xs font-medium text-blue-500">Proposed purchase</p>
-                  <p className="mt-0.5 text-sm text-blue-100">
+                  <p className="text-xs font-medium text-nw-ink0">Proposed purchase</p>
+                  <p className="mt-0.5 text-sm text-nw-ink">
                     {String(step.action.args.name ?? step.action.args.sku)}
                   </p>
                 </div>
-                <span className="text-sm tabular-nums text-blue-200">{step.action.cost_label}</span>
+                <span className="text-sm tabular-nums text-nw-muted">{step.action.cost_label}</span>
               </div>
             </div>
           )}
@@ -157,19 +157,19 @@ function StepCard({ step, index, onSubmitVotes, onCheckout }: { step: AgentStep;
 
           {/* Consensus voting UI */}
           {step.phase === "awaiting-consensus" && step.needsVotes && step.needsVotes.length > 0 && (
-            <div className="mt-3 ml-10 rounded-lg border border-white/10 bg-white/[0.03] p-3">
+            <div className="mt-3 ml-10 rounded-lg border border-nw-line bg-nw-bg p-3">
               <p className="mb-2 text-xs font-medium text-sky-200/90">Needs approval</p>
               <div className="flex flex-wrap gap-2">
                 {step.needsVotes.map((v) => {
                   const current = localVotes[v.delegation_id];
                   return (
-                    <div key={v.delegation_id} className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/30 px-2 py-1.5">
-                      <span className="text-xs text-white/70">{v.name}</span>
+                    <div key={v.delegation_id} className="flex items-center gap-1.5 rounded-lg border border-nw-line bg-nw-bg px-2 py-1.5">
+                      <span className="text-xs text-nw-muted">{v.name}</span>
                       <button
                         onClick={() => setLocalVotes((p) => ({ ...p, [v.delegation_id]: true }))}
                         className={cn(
                           "rounded-md px-1.5 py-0.5 text-xs transition-colors",
-                          current === true ? "bg-blue-500 text-white" : "bg-blue-950 text-blue-400 hover:text-blue-100",
+                          current === true ? "bg-nw-brand text-white" : "bg-nw-bg text-nw-brand hover:text-nw-ink",
                         )}
                       >
                         ✓
@@ -178,7 +178,7 @@ function StepCard({ step, index, onSubmitVotes, onCheckout }: { step: AgentStep;
                         onClick={() => setLocalVotes((p) => ({ ...p, [v.delegation_id]: false }))}
                         className={cn(
                           "rounded-md px-1.5 py-0.5 text-xs transition-colors",
-                          current === false ? "bg-blue-800 text-blue-200" : "bg-white/5 text-white/40 hover:text-blue-200",
+                          current === false ? "bg-nw-muted text-nw-muted" : "bg-white/5 text-nw-muted hover:text-nw-muted",
                         )}
                       >
                         ✕
@@ -217,7 +217,7 @@ function InterceptionVisualizer({ step, onCheckout }: { step: AgentStep; onCheck
 
   return (
     <div className="space-y-2">
-      <div className="relative flex items-center gap-3 overflow-hidden rounded-lg border border-dashed border-white/10 bg-gradient-to-r from-transparent via-white/[0.02] to-transparent px-3 py-3">
+      <div className="relative flex items-center gap-3 overflow-hidden rounded-lg border border-dashed border-nw-line bg-gradient-to-r from-transparent via-white/[0.02] to-transparent px-3 py-3">
         {isChecking && (
           <motion.div
             className="pointer-events-none absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-sky-400/15 to-transparent"
@@ -229,9 +229,9 @@ function InterceptionVisualizer({ step, onCheckout }: { step: AgentStep; onCheck
           className={cn(
             "relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 transition-colors duration-300",
             isChecking && "border-sky-400/60 text-sky-300 animate-pulse-ring",
-            isRefused && "border-blue-800 bg-blue-950 text-blue-300",
-            isApproved && "border-blue-400/60 bg-blue-500/15 text-blue-200",
-            !isChecking && !isRefused && !isApproved && "border-blue-500/20 text-blue-500/40",
+            isRefused && "border-nw-warn bg-nw-bg text-nw-brand",
+            isApproved && "border-nw-brand bg-nw-soft text-nw-muted",
+            !isChecking && !isRefused && !isApproved && "border-nw-line text-nw-ink0/40",
           )}
         >
           {isChecking && <CircleDashed size={16} className="animate-spin" />}
@@ -241,10 +241,10 @@ function InterceptionVisualizer({ step, onCheckout }: { step: AgentStep; onCheck
         </div>
 
         <div className="relative min-w-0 flex-1">
-          <p className="text-xs font-medium text-blue-500">Budget check</p>
-          {isChecking && <p className="mt-0.5 text-sm text-blue-300">Confirming this fits the remaining balance…</p>}
-          {isRefused && <p className="mt-0.5 text-sm text-blue-300">{humanizeGuardReason(step.guardReason ?? "")}</p>}
-          {isApproved && <p className="mt-0.5 text-sm text-blue-200">{humanizeGuardReason(step.guardReason ?? "")}</p>}
+          <p className="text-xs font-medium text-nw-ink0">Budget check</p>
+          {isChecking && <p className="mt-0.5 text-sm text-nw-brand">Confirming this fits the remaining balance…</p>}
+          {isRefused && <p className="mt-0.5 text-sm text-nw-brand">{humanizeGuardReason(step.guardReason ?? "")}</p>}
+          {isApproved && <p className="mt-0.5 text-sm text-nw-muted">{humanizeGuardReason(step.guardReason ?? "")}</p>}
         </div>
 
         {isRefused && <Badge tone="refuse">Declined</Badge>}
@@ -261,10 +261,10 @@ function InterceptionVisualizer({ step, onCheckout }: { step: AgentStep; onCheck
             animate={{ opacity: 1, y: 0, scale: 1 }}
             className="ml-1 flex flex-wrap items-center gap-2 text-xs"
           >
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-blue-400/30 bg-blue-500/15 px-2 py-1 text-blue-200">
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-nw-brand bg-nw-soft px-2 py-1 text-nw-muted">
               <ShieldCheck size={11} /> Within budget
             </span>
-            <ArrowRight size={12} className="text-white/20" />
+            <ArrowRight size={12} className="text-nw-muted" />
             <GatewayNote step={step} onCheckout={onCheckout} />
           </motion.div>
         )}
@@ -279,7 +279,7 @@ function GatewayNote({ step, onCheckout }: { step: AgentStep; onCheckout?: (paym
       <button
         type="button"
         onClick={() => onCheckout(step.paymentId!)}
-        className="inline-flex items-center gap-1.5 rounded-md bg-blue-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-blue-400"
+        className="inline-flex items-center gap-1.5 rounded-md bg-nw-brand px-2.5 py-1 text-xs font-semibold text-white hover:bg-nw-brandDark"
       >
         Pay this hold
       </button>
@@ -287,7 +287,7 @@ function GatewayNote({ step, onCheckout }: { step: AgentStep; onCheckout?: (paym
   }
   if (step.phase === "gateway-checking") {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-md border border-blue-400/20 bg-blue-500/10 px-2 py-1 text-blue-200">
+      <span className="inline-flex items-center gap-1.5 rounded-md border border-nw-line bg-nw-soft px-2 py-1 text-nw-muted">
         <CircleDashed size={11} className="animate-spin" /> Hold placed — pay when ready
       </span>
     );

@@ -20,25 +20,25 @@ export function WalletSetup({ mode, amount, members, consensusK, onAmount, onMem
   const [open, setOpen] = useState(false);
 
   return (
-    <div className="rounded-2xl border border-blue-400/15 bg-vault-panel px-5 py-4">
+    <div className="rounded-2xl border border-nw-line bg-white px-5 py-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-sm font-medium text-blue-50">Wallet settings</p>
-          <p className="text-xs text-blue-300/60">
+          <p className="text-sm font-medium text-nw-ink">Wallet settings</p>
+          <p className="text-xs text-nw-muted">
             {mode === "single"
               ? `Personal limit ₹${amount.toLocaleString("en-IN")}`
               : `${members.length} people · k = ${consensusK} · ₹${members.reduce((s, m) => s + m.limitRupees, 0).toLocaleString("en-IN")} pooled`}
           </p>
         </div>
-        <button type="button" className="text-sm text-blue-300 hover:text-blue-50" onClick={() => setOpen((v) => !v)}>
+        <button type="button" className="text-sm text-nw-brand hover:text-nw-ink" onClick={() => setOpen((v) => !v)}>
           {open ? "Hide" : "Change limit and people"}
         </button>
       </div>
 
       {open && (
-        <div className="mt-4 space-y-4 border-t border-blue-400/15 pt-4">
+        <div className="mt-4 space-y-4 border-t border-nw-line pt-4">
           {mode === "single" ? (
-            <label className="block text-xs text-blue-300/70">
+            <label className="block text-xs text-nw-muted">
               Available to spend (₹)
               <input
                 type="number"
@@ -46,12 +46,12 @@ export function WalletSetup({ mode, amount, members, consensusK, onAmount, onMem
                 step={100}
                 value={amount}
                 onChange={(e) => onAmount(Number(e.target.value) || 0)}
-                className="mt-1 w-full rounded-lg border border-blue-400/20 bg-blue-950/50 px-3 py-2 text-sm text-blue-50"
+                className="mt-1 w-full rounded-lg border border-nw-line bg-nw-bg px-3 py-2 text-sm text-nw-ink"
               />
             </label>
           ) : (
             <>
-              <label className="block text-xs text-blue-300/70">
+              <label className="block text-xs text-nw-muted">
                 Approvals required (k of n)
                 <input
                   type="number"
@@ -59,7 +59,7 @@ export function WalletSetup({ mode, amount, members, consensusK, onAmount, onMem
                   max={Math.max(1, members.length)}
                   value={consensusK}
                   onChange={(e) => onK(Number(e.target.value) || 1)}
-                  className="mt-1 w-32 rounded-lg border border-blue-400/20 bg-blue-950/50 px-3 py-2 text-sm text-blue-50"
+                  className="mt-1 w-32 rounded-lg border border-nw-line bg-nw-bg px-3 py-2 text-sm text-nw-ink"
                 />
               </label>
               <div className="space-y-2">
@@ -72,7 +72,7 @@ export function WalletSetup({ mode, amount, members, consensusK, onAmount, onMem
                         next[i] = { ...m, name: e.target.value };
                         onMembers(next);
                       }}
-                      className="w-32 rounded-lg border border-blue-400/20 bg-blue-950/50 px-2 py-1.5 text-sm text-blue-50"
+                      className="w-32 rounded-lg border border-nw-line bg-nw-bg px-2 py-1.5 text-sm text-nw-ink"
                     />
                     <input
                       type="number"
@@ -83,7 +83,7 @@ export function WalletSetup({ mode, amount, members, consensusK, onAmount, onMem
                         next[i] = { ...m, limitRupees: Number(e.target.value) || 0 };
                         onMembers(next);
                       }}
-                      className="w-28 rounded-lg border border-blue-400/20 bg-blue-950/50 px-2 py-1.5 text-sm text-blue-50"
+                      className="w-28 rounded-lg border border-nw-line bg-nw-bg px-2 py-1.5 text-sm text-nw-ink"
                     />
                     <select
                       value={m.votePolicy}
@@ -92,14 +92,14 @@ export function WalletSetup({ mode, amount, members, consensusK, onAmount, onMem
                         next[i] = { ...m, votePolicy: e.target.value as VotePolicy };
                         onMembers(next);
                       }}
-                      className="rounded-lg border border-blue-400/20 bg-blue-950/50 px-2 py-1.5 text-xs text-blue-50"
+                      className="rounded-lg border border-nw-line bg-nw-bg px-2 py-1.5 text-xs text-nw-ink"
                     >
                       <option value="always">Auto-approve</option>
                       <option value="prompt">Must confirm</option>
                     </select>
                     <button
                       type="button"
-                      className="text-blue-400 hover:text-blue-100"
+                      className="text-nw-brand hover:text-nw-ink"
                       onClick={() => onMembers(members.filter((_, j) => j !== i))}
                       disabled={members.length <= 1}
                     >
@@ -109,7 +109,7 @@ export function WalletSetup({ mode, amount, members, consensusK, onAmount, onMem
                 ))}
                 <button
                   type="button"
-                  className="inline-flex items-center gap-1 text-xs text-blue-300 hover:text-blue-50"
+                  className="inline-flex items-center gap-1 text-xs text-nw-brand hover:text-nw-ink"
                   onClick={() => onMembers([...members, { name: `Person ${members.length + 1}`, limitRupees: 500, votePolicy: "prompt" }])}
                 >
                   <Plus size={14} /> Add person

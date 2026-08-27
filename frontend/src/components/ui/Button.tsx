@@ -4,19 +4,12 @@ import { cn } from "../../lib/utils";
 
 type Variant = "primary" | "danger" | "ghost" | "outline" | "success";
 
-// Every filled variant gets a subtle top-edge inner highlight
-// (shadow-inner-highlight) so it reads as a lit physical key, not a flat
-// rectangle -- the Render/Vercel "industrial switch" look the brief asks
-// for on the freeze button applies here to every solid button.
 const VARIANT_STYLES: Record<Variant, string> = {
-  primary:
-    "bg-blue-500 text-white hover:bg-blue-400",
-  danger:
-    "border border-blue-800 bg-blue-950/60 text-blue-200 hover:bg-blue-900/50",
-  success:
-    "border border-blue-400/40 bg-blue-500/15 text-blue-100 hover:bg-blue-500/25",
-  ghost: "bg-transparent text-blue-300 hover:bg-blue-500/10 hover:text-blue-50 border border-transparent",
-  outline: "bg-transparent text-blue-100 border border-blue-400/25 hover:border-blue-300/50 hover:bg-blue-500/10",
+  primary: "bg-nw-brand text-white hover:bg-nw-brandDark",
+  danger: "border border-nw-warn/40 bg-orange-50 text-nw-warn hover:bg-orange-100",
+  success: "border border-nw-ok/30 bg-nw-soft text-nw-ok hover:brightness-95",
+  ghost: "bg-transparent text-nw-muted hover:bg-nw-bg hover:text-nw-ink border border-transparent",
+  outline: "bg-white text-nw-ink border border-nw-line hover:border-nw-brand hover:bg-nw-soft/50",
 };
 
 interface Props extends ButtonHTMLAttributes<HTMLButtonElement> {

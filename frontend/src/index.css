@@ -2,9 +2,153 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Professional duo: teal-green (brand) + slate (accent) */
+:root {
+  --nw-bg: #f4f6f8;
+  --nw-ink: #0f172a;
+  --nw-muted: #64748b;
+  --nw-line: #e2e8f0;
+  --nw-surface: #ffffff;
+  --nw-brand: #0d9488;
+  --nw-brand-dark: #0f766e;
+  --nw-soft: #ccfbf1;
+  --nw-accent: #1e293b;
+  --nw-accent-dark: #0f172a;
+  --nw-accent-soft: #f1f5f9;
+  --nw-warn: #dc2626;
+  --nw-ok: #059669;
+  --nw-hold: #ca8a04;
+  --nw-hold-soft: #fef9c3;
+  --nw-tile-green-from: #eef6f3;
+  --nw-tile-green-to: #dceee8;
+  --nw-tile-slate-from: #f1f5f9;
+  --nw-tile-slate-to: #e2e8f0;
+  --nw-shell-a: rgba(13, 148, 136, 0.07);
+  --nw-shell-b: rgba(15, 23, 42, 0.04);
+}
+
+.dark {
+  --nw-bg: #0b1120;
+  --nw-ink: #f1f5f9;
+  --nw-muted: #94a3b8;
+  --nw-line: #1e293b;
+  --nw-surface: #111827;
+  --nw-brand: #14b8a6;
+  --nw-brand-dark: #0d9488;
+  --nw-soft: #134e4a;
+  --nw-accent: #334155;
+  --nw-accent-dark: #1e293b;
+  --nw-accent-soft: #1e293b;
+  --nw-warn: #f87171;
+  --nw-ok: #34d399;
+  --nw-hold: #facc15;
+  --nw-hold-soft: #422006;
+  --nw-tile-green-from: #0f1f1c;
+  --nw-tile-green-to: #132824;
+  --nw-tile-slate-from: #151c28;
+  --nw-tile-slate-to: #1a2332;
+  --nw-shell-a: rgba(20, 184, 166, 0.08);
+  --nw-shell-b: rgba(15, 23, 42, 0.5);
+}
+
+@layer utilities {
+  .bg-nw-bg { background-color: var(--nw-bg); }
+  .bg-nw-ink { background-color: var(--nw-ink); }
+  .bg-nw-surface { background-color: var(--nw-surface); }
+  .bg-nw-brand { background-color: var(--nw-brand); }
+  .bg-nw-brandDark { background-color: var(--nw-brand-dark); }
+  .bg-nw-soft { background-color: var(--nw-soft); }
+  .bg-nw-accent { background-color: var(--nw-accent); }
+  .bg-nw-accentDark { background-color: var(--nw-accent-dark); }
+  .bg-nw-accentSoft { background-color: var(--nw-accent-soft); }
+  .bg-nw-accentSoft\/30 { background-color: color-mix(in srgb, var(--nw-accent-soft) 35%, var(--nw-surface)); }
+  .bg-nw-accentSoft\/40 { background-color: color-mix(in srgb, var(--nw-accent-soft) 45%, var(--nw-surface)); }
+  .text-nw-brandDark { color: var(--nw-brand-dark); }
+  .bg-nw-ok { background-color: var(--nw-ok); }
+  .hover\:bg-nw-bg:hover { background-color: var(--nw-bg); }
+  .hover\:bg-nw-brand:hover { background-color: var(--nw-brand); }
+  .hover\:bg-nw-brandDark:hover { background-color: var(--nw-brand-dark); }
+  .hover\:bg-nw-accent:hover { background-color: var(--nw-accent); }
+  .hover\:bg-nw-soft:hover { background-color: var(--nw-soft); }
+  .hover\:bg-nw-soft\/50:hover { background-color: color-mix(in srgb, var(--nw-soft) 50%, var(--nw-surface)); }
+  .text-nw-ink { color: var(--nw-ink); }
+  .text-nw-muted { color: var(--nw-muted); }
+  .text-nw-brand { color: var(--nw-brand); }
+  .text-nw-accent { color: var(--nw-accent); }
+  .text-nw-ok { color: var(--nw-ok); }
+  .text-nw-warn { color: var(--nw-warn); }
+  .text-nw-hold { color: var(--nw-hold); }
+  .bg-nw-hold { background-color: var(--nw-hold); }
+  .bg-nw-holdSoft { background-color: var(--nw-hold-soft); }
+  .bg-nw-hold\/10 { background-color: color-mix(in srgb, var(--nw-hold) 14%, var(--nw-surface)); }
+  .bg-nw-holdSoft\/50 { background-color: color-mix(in srgb, var(--nw-hold-soft) 55%, var(--nw-surface)); }
+  .border-nw-hold { border-color: var(--nw-hold); }
+  .border-nw-hold\/40 { border-color: color-mix(in srgb, var(--nw-hold) 45%, var(--nw-line)); }
+  .border-nw-hold\/50 { border-color: color-mix(in srgb, var(--nw-hold) 55%, var(--nw-line)); }
+  .hover\:text-nw-ink:hover { color: var(--nw-ink); }
+  .hover\:text-nw-brand:hover { color: var(--nw-brand); }
+  .hover\:text-nw-accent:hover { color: var(--nw-accent); }
+  .hover\:text-nw-warn:hover { color: var(--nw-warn); }
+  .hover\:text-white:hover { color: #fff; }
+  .border-nw-line { border-color: var(--nw-line); }
+  .border-nw-ink { border-color: var(--nw-ink); }
+  .border-nw-brand { border-color: var(--nw-brand); }
+  .border-nw-accent { border-color: var(--nw-accent); }
+  .hover\:border-nw-brand\/40:hover { border-color: color-mix(in srgb, var(--nw-brand) 55%, var(--nw-surface)); }
+  .hover\:border-nw-brand\/30:hover { border-color: color-mix(in srgb, var(--nw-brand) 45%, var(--nw-surface)); }
+  .hover\:border-nw-accent\/40:hover { border-color: color-mix(in srgb, var(--nw-accent) 55%, var(--nw-surface)); }
+  .ring-nw-line { --tw-ring-color: var(--nw-line); }
+  .ring-nw-brand { --tw-ring-color: var(--nw-brand); }
+  .ring-nw-accent { --tw-ring-color: var(--nw-accent); }
+  .focus\:border-nw-brand:focus { border-color: var(--nw-brand); }
+  .focus\:border-nw-accent:focus { border-color: var(--nw-accent); }
+  .focus\:ring-nw-brand\/20:focus { --tw-ring-color: color-mix(in srgb, var(--nw-brand) 35%, transparent); }
+  .focus-within\:border-nw-brand:focus-within { border-color: var(--nw-brand); }
+  .focus-within\:ring-nw-brand\/15:focus-within { --tw-ring-color: color-mix(in srgb, var(--nw-brand) 30%, transparent); }
+  .from-nw-soft\/80 { --tw-gradient-from: color-mix(in srgb, var(--nw-soft) 90%, var(--nw-surface)) var(--tw-gradient-from-position); --tw-gradient-to: rgb(183 228 221 / 0) var(--tw-gradient-to-position); --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to); }
+  .from-nw-bg\/40 { --tw-gradient-from: color-mix(in srgb, var(--nw-bg) 70%, var(--nw-surface)) var(--tw-gradient-from-position); --tw-gradient-to: rgb(232 238 242 / 0) var(--tw-gradient-to-position); --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to); }
+  .bg-nw-bg\/40 { background-color: color-mix(in srgb, var(--nw-bg) 70%, var(--nw-surface)); }
+  .bg-nw-bg\/50 { background-color: color-mix(in srgb, var(--nw-bg) 80%, var(--nw-surface)); }
+  .bg-nw-bg\/60 { background-color: color-mix(in srgb, var(--nw-bg) 85%, var(--nw-surface)); }
+  .bg-nw-surface\/90 { background-color: color-mix(in srgb, var(--nw-surface) 92%, transparent); }
+  .bg-nw-surface\/95 { background-color: color-mix(in srgb, var(--nw-surface) 96%, transparent); }
+  .bg-nw-soft\/80 { background-color: color-mix(in srgb, var(--nw-soft) 85%, var(--nw-surface)); }
+  .bg-nw-ink\/40 { background-color: color-mix(in srgb, var(--nw-ink) 45%, transparent); }
+  .bg-nw-ink\/45 { background-color: color-mix(in srgb, var(--nw-ink) 50%, transparent); }
+  .border-nw-line\/60 { border-color: var(--nw-line); }
+  .border-nw-line\/70 { border-color: var(--nw-line); }
+  .border-nw-line\/80 { border-color: var(--nw-line); }
+  .border-nw-brand\/15 { border-color: color-mix(in srgb, var(--nw-brand) 25%, var(--nw-line)); }
+  .border-nw-brand\/20 { border-color: color-mix(in srgb, var(--nw-brand) 35%, var(--nw-line)); }
+  .border-nw-brand\/25 { border-color: color-mix(in srgb, var(--nw-brand) 40%, var(--nw-line)); }
+  .ring-nw-line\/70 { --tw-ring-color: var(--nw-line); }
+  .ring-nw-line\/80 { --tw-ring-color: var(--nw-line); }
+  .divide-nw-line > :not([hidden]) ~ :not([hidden]) { border-color: var(--nw-line); }
+  .divide-nw-line\/60 > :not([hidden]) ~ :not([hidden]) { border-color: var(--nw-line); }
+  .bg-nw-warn\/5 { background-color: color-mix(in srgb, var(--nw-warn) 6%, var(--nw-surface)); }
+  .bg-nw-warn\/10 { background-color: color-mix(in srgb, var(--nw-warn) 12%, var(--nw-surface)); }
+  .border-nw-ok\/25 { border-color: color-mix(in srgb, var(--nw-ok) 35%, var(--nw-line)); }
+  .border-nw-ok\/30 { border-color: color-mix(in srgb, var(--nw-ok) 40%, var(--nw-line)); }
+  .border-nw-warn\/30 { border-color: color-mix(in srgb, var(--nw-warn) 40%, var(--nw-line)); }
+  .border-nw-warn\/60 { border-color: color-mix(in srgb, var(--nw-warn) 55%, var(--nw-line)); }
+  .border-nw-accent\/40 { border-color: color-mix(in srgb, var(--nw-accent) 40%, var(--nw-line)); }
+  .bg-nw-soft\/40 { background-color: color-mix(in srgb, var(--nw-soft) 45%, var(--nw-surface)); }
+  .bg-nw-accentSoft\/60 { background-color: color-mix(in srgb, var(--nw-accent-soft) 70%, var(--nw-surface)); }
+  .bg-nw-tile-green { background: linear-gradient(160deg, var(--nw-tile-green-from), var(--nw-tile-green-to)); }
+  .bg-nw-tile-slate { background: linear-gradient(160deg, var(--nw-tile-slate-from), var(--nw-tile-slate-to)); }
+}
+
+@layer base {
+  .dark .bg-white { background-color: var(--nw-surface); }
+  .dark .bg-white\/90 { background-color: color-mix(in srgb, var(--nw-surface) 90%, transparent); }
+  .dark .bg-white\/80 { background-color: color-mix(in srgb, var(--nw-surface) 80%, transparent); }
+  .dark .bg-white\/70 { background-color: color-mix(in srgb, var(--nw-surface) 70%, transparent); }
+  .dark .hover\:bg-red-50:hover { background-color: color-mix(in srgb, var(--nw-warn) 12%, var(--nw-surface)); }
+}
+
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(96, 165, 250, 0.35) transparent;
+  scrollbar-color: var(--nw-brand) transparent;
 }
 
 *::-webkit-scrollbar {
@@ -12,47 +156,46 @@
   height: 8px;
 }
 *::-webkit-scrollbar-thumb {
-  background: rgba(59, 130, 246, 0.35);
+  background: var(--nw-brand);
   border-radius: 999px;
-}
-*::-webkit-scrollbar-thumb:hover {
-  background: rgba(96, 165, 250, 0.5);
 }
 
 ::selection {
-  background: rgba(59, 130, 246, 0.4);
-  color: #eff6ff;
+  background: color-mix(in srgb, var(--nw-brand) 35%, transparent);
+  color: var(--nw-ink);
 }
 
 body {
-  font-family: "Inter", system-ui, sans-serif;
-  background: #07111f;
-  color: #dbeafe;
+  font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+  background: var(--nw-bg);
+  color: var(--nw-ink);
 }
 
-/* Crisp monospace numerals with a faint glow, used for every ₹ figure
-   and SKU in the dashboard -- money should read as "live telemetry",
-   not static text. */
-.glow-num {
-  font-family: "JetBrains Mono", ui-monospace, monospace;
-  font-variant-numeric: tabular-nums;
-  text-shadow: 0 0 18px currentColor;
-}
-
-/* A hairline gradient border for cards that want to look
-   "light-emitting" rather than just outlined -- padding-box/border-box
-   double background trick, no extra wrapper element needed. */
-.gradient-border {
-  position: relative;
+.theme-site,
+.theme-shop,
+.theme-vault {
+  min-height: 100vh;
   background:
-    linear-gradient(#0c1a2e, #0c1a2e) padding-box,
-    linear-gradient(135deg, rgba(96, 165, 250, 0.45), rgba(147, 197, 253, 0.12) 40%, rgba(30, 64, 175, 0.4)) border-box;
-  border: 1px solid transparent;
+    radial-gradient(ellipse 80% 50% at 0% -10%, var(--nw-shell-a), transparent 50%),
+    var(--nw-bg);
+  color: var(--nw-ink);
 }
 
-.bg-grid {
-  background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
-  background-size: 28px 28px;
+.glow-num {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes nw-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.nw-fade-up {
+  animation: nw-fade-up 0.45s ease-out both;
 }

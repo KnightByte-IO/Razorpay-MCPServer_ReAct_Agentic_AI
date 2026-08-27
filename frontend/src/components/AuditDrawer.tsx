@@ -13,24 +13,24 @@ interface Props {
 type AuditTone = "approve" | "refuse" | "pending" | "info";
 
 const ICON_RING: Record<AuditTone, string> = {
-  approve: "border-emerald-400 bg-emerald-500/20 text-emerald-200",
-  refuse: "border-rose-400 bg-rose-500/20 text-rose-200",
-  pending: "border-amber-400 bg-amber-500/20 text-amber-100",
-  info: "border-sky-400/70 bg-sky-500/15 text-sky-200",
+  approve: "border-nw-ok bg-nw-soft text-nw-ok",
+  refuse: "border-nw-warn/60 bg-nw-warn/10 text-nw-warn",
+  pending: "border-nw-hold/50 bg-nw-hold/10 text-nw-hold",
+  info: "border-nw-brand/40 bg-nw-soft text-nw-brand",
 };
 
 const CARD: Record<AuditTone, string> = {
-  approve: "border-emerald-400/25 bg-emerald-950/30",
-  refuse: "border-rose-400/30 bg-rose-950/35",
-  pending: "border-amber-400/25 bg-amber-950/25",
-  info: "border-sky-400/20 bg-sky-950/25",
+  approve: "border-nw-ok/25 bg-nw-soft/40",
+  refuse: "border-nw-warn/30 bg-nw-warn/5",
+  pending: "border-nw-hold/40 bg-nw-holdSoft/50",
+  info: "border-nw-line bg-nw-bg/60",
 };
 
 const AMOUNT: Record<AuditTone, string> = {
-  approve: "text-emerald-100",
-  refuse: "text-rose-100",
-  pending: "text-amber-100",
-  info: "text-sky-100",
+  approve: "text-nw-ok",
+  refuse: "text-nw-warn",
+  pending: "text-nw-hold",
+  info: "text-nw-brand",
 };
 
 function classify(entry: AuditEntry): {
@@ -68,41 +68,46 @@ export function AuditDrawer({ open, onClose, entries }: Props) {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={onClose}
-            className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm"
+            className="fixed inset-0 z-40 bg-nw-ink/40 backdrop-blur-sm"
           />
           <motion.aside
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
             exit={{ x: "100%" }}
             transition={{ type: "spring", stiffness: 300, damping: 32 }}
-            className="fixed right-0 top-0 z-50 h-full w-full max-w-md border-l border-blue-400/20 bg-vault-panel"
+            className="fixed right-0 top-0 z-50 flex h-full w-full max-w-md flex-col border-l border-nw-line bg-nw-surface shadow-xl"
           >
-            <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
+            <div className="flex items-center justify-between border-b border-nw-line px-5 py-4">
               <div>
-                <h2 className="text-sm font-semibold text-white">Purchase history</h2>
-                <p className="mt-0.5 text-xs text-blue-300/60">
-                  <span className="text-rose-300">Refused</span>
+                <h2 className="text-sm font-bold text-nw-ink">Purchase history</h2>
+                <p className="mt-0.5 text-xs text-nw-muted">
+                  <span className="text-nw-warn">Refused</span>
                   {" · "}
-                  <span className="text-amber-300">Hold</span>
+                  <span className="text-nw-hold">Hold</span>
                   {" · "}
-                  <span className="text-emerald-300">Paid</span>
+                  <span className="text-nw-ok">Paid</span>
                   {" · "}
-                  <span className="text-sky-300">Chat</span>
+                  <span className="text-nw-brand">Chat</span>
                 </p>
               </div>
-              <button type="button" aria-label="Close history" onClick={onClose} className="rounded-lg p-1.5 text-white/40 hover:bg-white/5 hover:text-white">
+              <button
+                type="button"
+                aria-label="Close history"
+                onClick={onClose}
+                className="rounded-lg p-1.5 text-nw-muted hover:bg-nw-bg hover:text-nw-ink"
+              >
                 <X size={16} />
               </button>
             </div>
 
             <div className="h-[calc(100%-69px)] overflow-y-auto px-5 py-5">
               {newestFirst.length === 0 && (
-                <p className="py-10 text-center text-sm text-white/30">No activity yet for this wallet.</p>
+                <p className="py-10 text-center text-sm text-nw-muted">No activity yet for this wallet.</p>
               )}
 
               <div className="relative">
                 {newestFirst.length > 0 && (
-                  <div className="absolute bottom-2 left-[15px] top-2 w-px bg-gradient-to-b from-rose-400/40 via-amber-400/30 to-emerald-400/20" />
+                  <div className="absolute bottom-2 left-[15px] top-2 w-px bg-nw-line" />
                 )}
                 <div className="space-y-4">
                   {newestFirst.map((e, i) => {
@@ -117,7 +122,7 @@ export function AuditDrawer({ open, onClose, entries }: Props) {
                       >
                         <div
                           className={
-                            "relative z-10 mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 " +
+                            "relative z-10 mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 bg-nw-surface " +
                             ICON_RING[tone]
                           }
                         >
@@ -127,14 +132,16 @@ export function AuditDrawer({ open, onClose, entries }: Props) {
                         <div className={"min-w-0 flex-1 rounded-xl border p-3 " + CARD[tone]}>
                           <div className="flex items-center justify-between gap-2">
                             <Badge tone={tone}>{label}</Badge>
-                            <span className="font-mono text-[11px] text-white/30">{fmtTime(e.timestamp)}</span>
+                            <span className="tabular-nums text-[11px] text-nw-muted">{fmtTime(e.timestamp)}</span>
                           </div>
                           {e.cost > 0 && (
-                            <p className={"mt-2 text-sm font-semibold " + AMOUNT[tone]}>{e.cost_label}</p>
+                            <p className={"mt-2 text-sm font-bold " + AMOUNT[tone]}>{e.cost_label}</p>
                           )}
-                          <p className="mt-1 text-xs leading-relaxed text-white/55">{humanizeGuardReason(e.reason)}</p>
+                          <p className="mt-1 text-xs leading-relaxed text-nw-muted">
+                            {humanizeGuardReason(e.reason)}
+                          </p>
                           {e.remaining_label && (
-                            <p className="mt-1 text-[11px] text-white/35">Purse after: {e.remaining_label}</p>
+                            <p className="mt-1 text-[11px] text-nw-muted">Purse after: {e.remaining_label}</p>
                           )}
                         </div>
                       </motion.div>
